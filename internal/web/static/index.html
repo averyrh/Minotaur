@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Minotaur — Maze Generation Algorithm Showcase</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1>Minotaur</h1>
+          <p class="subtitle">Maze Algorithm Showcase</p>
+        </div>
+      </header>
+
+      <section class="panel">
+        <label class="field-label" for="topology-select">Tile Geometry</label>
+        <select id="topology-select" class="select"></select>
+        <p id="topology-desc" class="algo-bias"></p>
+
+        <label class="field-label" for="algo-select">Algorithm</label>
+        <select id="algo-select" class="select"></select>
+
+        <article id="algo-card" class="algo-card">
+          <div class="badge-row">
+            <span id="algo-category" class="badge badge-accent">—</span>
+            <span id="algo-time" class="badge">—</span>
+            <span id="algo-space" class="badge">—</span>
+          </div>
+          <p id="algo-how" class="algo-text"></p>
+          <p class="algo-bias"><strong>Texture &amp; Bias:</strong> <span id="algo-bias"></span></p>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="field-grid">
+          <div id="width-group">
+            <div class="label-row">
+              <label id="width-label" class="field-label" for="width-input">Width</label>
+              <span id="width-val" class="mono-val">21</span>
+            </div>
+            <input id="width-input" type="range" min="5" max="45" value="21" />
+          </div>
+          <div id="height-group">
+            <div class="label-row">
+              <label class="field-label" for="height-input">Height</label>
+              <span id="height-val" class="mono-val">15</span>
+            </div>
+            <input id="height-input" type="range" min="5" max="35" value="15" />
+          </div>
+        </div>
+
+        <div class="seed-row">
+          <div class="seed-field">
+            <label class="field-label" for="seed-input">Seed (optional)</label>
+            <input id="seed-input" type="text" class="text-input" placeholder="Random" inputmode="numeric" />
+          </div>
+          <button id="random-seed-btn" class="btn btn-secondary btn-icon" title="Generate new random seed" type="button">⟳</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <span class="field-label">Viewing Mode</span>
+        <div class="segmented" role="tablist" aria-label="Viewing mode">
+          <button class="seg-btn active" data-mode="timed" type="button">Duration</button>
+          <button class="seg-btn" data-mode="stepwise" type="button">Stepwise</button>
+          <button class="seg-btn" data-mode="instant" type="button">Instant</button>
+        </div>
+
+        <div id="timed-controls" class="mode-controls">
+          <div class="label-row">
+            <label class="field-label" for="duration-input">Animation Duration</label>
+            <span id="duration-val" class="mono-val">3.0s</span>
+          </div>
+          <input id="duration-input" type="range" min="0.5" max="30" step="0.5" value="3.0" />
+          <div class="preset-row">
+            <button class="preset-btn" data-dur="1" type="button">1s</button>
+            <button class="preset-btn active" data-dur="3" type="button">3s</button>
+            <button class="preset-btn" data-dur="5" type="button">5s</button>
+            <button class="preset-btn" data-dur="10" type="button">10s</button>
+          </div>
+        </div>
+
+        <div id="step-controls" class="mode-controls hidden">
+          <div class="step-btn-row">
+            <button id="step-start-btn" class="btn btn-secondary" title="Jump to start" type="button">⏮</button>
+            <button id="step-prev-btn" class="btn btn-secondary" title="Step backward" type="button">◀</button>
+            <button id="step-next-btn" class="btn btn-secondary" title="Step forward" type="button">▶</button>
+            <button id="step-end-btn" class="btn btn-secondary" title="Jump to completed maze" type="button">⏭</button>
+          </div>
+          <div class="label-row">
+            <label class="field-label" for="step-size-select">Step Size</label>
+            <select id="step-size-select" class="select select-compact">
+              <option value="1" selected>1 step</option>
+              <option value="5">5 steps</option>
+              <option value="25">25 steps</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button id="generate-btn" class="btn btn-primary" type="button">Generate Maze</button>
+          <button id="play-pause-btn" class="btn btn-secondary" type="button" disabled>Pause</button>
+        </div>
+
+        <div class="scrubber-wrap">
+          <input id="step-scrubber" type="range" min="0" max="0" value="0" aria-label="Step scrubber" />
+          <div class="label-row scrubber-meta">
+            <span id="step-counter" class="mono-val">Step 0 / 0</span>
+            <span id="deadend-counter" class="mono-val">—</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <span class="field-label">Completed Maze Overlays</span>
+        <label class="toggle-row">
+          <input id="overlay-solution" type="checkbox" />
+          <span>Show BFS Solution Path</span>
+        </label>
+        <label class="toggle-row">
+          <input id="overlay-heatmap" type="checkbox" />
+          <span>Show Distance Heatmap</span>
+        </label>
+      </section>
+
+      <section class="panel player-panel">
+        <div class="label-row">
+          <span class="field-label">Player Navigation</span>
+          <span id="player-key-hint" class="key-hint">Arrow Keys</span>
+        </div>
+        <label id="opt-wide-row" class="toggle-row">
+          <input id="opt-wide" type="checkbox" checked />
+          <span>Wide Corridors (2×)</span>
+        </label>
+        <label class="toggle-row">
+          <input id="opt-enemies" type="checkbox" checked />
+          <span>Include Enemies</span>
+        </label>
+        <label id="opt-rpg-row" class="toggle-row">
+          <input id="opt-rpg" type="checkbox" checked />
+          <span>Health &amp; Leveling</span>
+        </label>
+        <div class="action-row">
+          <button id="spawn-btn" class="btn btn-accent" type="button" disabled>Spawn Player</button>
+          <button id="despawn-btn" class="btn btn-secondary" type="button" disabled>Clear</button>
+        </div>
+
+        <div id="player-hud" class="player-hud hidden">
+          <div class="hud-grid">
+            <div class="hud-stat">
+              <span class="hud-label">Cell</span>
+              <span id="hud-pos" class="hud-value">(0, 0)</span>
+            </div>
+            <div class="hud-stat">
+              <span class="hud-label">Moves</span>
+              <span id="hud-moves" class="hud-value">0</span>
+            </div>
+            <div class="hud-stat">
+              <span class="hud-label">Optimal</span>
+              <span id="hud-optimal" class="hud-value">—</span>
+            </div>
+            <div class="hud-stat">
+              <span class="hud-label">Time</span>
+              <span id="hud-time" class="hud-value">0.0s</span>
+            </div>
+          </div>
+
+          <div id="rpg-hud" class="rpg-hud hidden">
+            <div class="stat-bar-group">
+              <div class="label-row">
+                <span class="hud-label">HP</span>
+                <span id="hud-hp-text" class="mono-val">8 / 8</span>
+              </div>
+              <div class="stat-bar">
+                <div id="hud-hp-fill" class="stat-bar-fill hp" style="width: 100%"></div>
+              </div>
+            </div>
+            <div class="stat-bar-group">
+              <div class="label-row">
+                <span id="hud-level-text" class="mono-val">Lv. 1 • ATK 2</span>
+                <span id="hud-xp-text" class="mono-val">XP 0 / 3</span>
+              </div>
+              <div class="stat-bar">
+                <div id="hud-xp-fill" class="stat-bar-fill xp" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="victory-banner" class="victory-banner hidden">
+            Goal reached! Press <strong>Respawn</strong> or generate a new maze.
+          </div>
+          <div id="defeat-banner" class="defeat-banner hidden">
+            Defeated! Press <strong>Respawn</strong> (R) to try again.
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="viewport">
+      <div class="status-bar">
+        <div class="status-left">
+          <span id="status-pill" class="status-pill">Ready</span>
+          <span id="status-title" class="status-title">Select an algorithm to begin</span>
+        </div>
+        <div id="viewport-vitals" class="viewport-vitals hidden" aria-label="Player health and level">
+          <span id="vitals-level" class="vitals-badge">LV 1 • ATK 2</span>
+          <div class="vitals-hp-wrap">
+            <span class="vitals-label">HP</span>
+            <div class="vitals-bar hp-bar">
+              <div id="vitals-hp-fill" class="vitals-bar-fill hp-high" style="width: 100%"></div>
+              <span id="vitals-hp-text" class="vitals-bar-text">10 / 10</span>
+            </div>
+          </div>
+          <div class="vitals-xp-wrap">
+            <span class="vitals-label">XP</span>
+            <div class="vitals-bar xp-bar">
+              <div id="vitals-xp-fill" class="vitals-bar-fill xp" style="width: 0%"></div>
+              <span id="vitals-xp-text" class="vitals-bar-text">0 / 4</span>
+            </div>
+          </div>
+          <span id="vitals-potions" class="vitals-potions">+ 0 Potions</span>
+        </div>
+        <div id="narration-text" class="narration">Loading algorithms…</div>
+      </div>
+
+      <div class="stage-row">
+        <div id="canvas-container" class="canvas-container">
+          <canvas id="maze-canvas" aria-label="Maze generation canvas"></canvas>
+        </div>
+
+        <aside id="poly-compass-panel" class="compass-panel hidden" aria-label="Dynamic directional controls">
+          <div class="label-row">
+            <span class="field-label">Move Controls</span>
+            <span id="compass-cell-badge" class="mono-val">#0</span>
+          </div>
+          <div id="compass-dial" class="compass-dial" role="group" aria-label="Available exits">
+            <div class="compass-center" aria-hidden="true"></div>
+          </div>
+          <div id="compass-exit-list" class="compass-exit-list"></div>
+          <p class="compass-hint">Click an arrow, press <strong>1–6</strong>, or click an adjacent tile.</p>
+        </aside>
+      </div>
+
+      <footer class="legend">
+        <span class="legend-item"><i class="swatch sw-unvisited"></i>Unvisited</span>
+        <span class="legend-item"><i class="swatch sw-visited"></i>Maze Path</span>
+        <span class="legend-item"><i class="swatch sw-active"></i>Active</span>
+        <span class="legend-item"><i class="swatch sw-frontier"></i>Frontier</span>
+        <span class="legend-item"><i class="swatch sw-walk"></i>Random Walk</span>
+        <span class="legend-item"><i class="swatch sw-erase"></i>Loop Erased</span>
+        <span class="legend-item"><i class="swatch sw-hunt"></i>Hunt / Divide</span>
+        <span class="legend-item"><i class="swatch sw-start"></i>Start</span>
+        <span class="legend-item"><i class="swatch sw-goal"></i>Goal</span>
+        <span class="legend-item"><i class="swatch sw-player"></i>Player</span>
+        <span class="legend-item"><i class="swatch sw-potion"></i>Potion</span>
+        <span class="legend-item"><i class="swatch sw-scout"></i>Scout</span>
+        <span class="legend-item"><i class="swatch sw-brute"></i>Brute</span>
+        <span class="legend-item"><i class="swatch sw-stalker"></i>Stalker</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

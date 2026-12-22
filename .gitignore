@@ -1,0 +1,14 @@
+# Build outputs
+bin/
+*.exe
+
+# Local sandbox caches
+.cache/
+
+# Test and coverage artifacts
+coverage.out
+*.test
+
+# OS / editor metadata
+.DS_Store
+Thumbs.db
