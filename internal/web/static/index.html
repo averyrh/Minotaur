@@ -4,6 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Minotaur — Maze Generation Algorithm Showcase</title>
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('minotaur.theme');
+        if (saved && /^(amber|forest|parchment|crimson|slate)$/.test(saved)) {
+          document.documentElement.dataset.theme = saved;
+        }
+      } catch {}
+    })();
+  </script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -11,10 +21,16 @@
     <aside class="sidebar">
       <header class="brand">
         <div class="brand-mark" aria-hidden="true"></div>
-        <div>
+        <div class="brand-copy">
           <h1>Minotaur</h1>
           <p class="subtitle">Maze Algorithm Showcase</p>
         </div>
+        <button id="settings-btn" class="btn btn-secondary btn-icon settings-trigger" type="button" title="Settings &amp; Themes" aria-label="Open settings" aria-haspopup="dialog" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
       </header>
 
       <section class="panel">
@@ -263,6 +279,23 @@
         <span class="legend-item"><i class="swatch sw-stalker"></i>Stalker</span>
       </footer>
     </main>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop hidden" role="presentation">
+    <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-header">
+        <div>
+          <h2 id="settings-title">Settings</h2>
+          <p class="settings-subtitle">Customize the UI and maze color theme</p>
+        </div>
+        <button id="settings-close-btn" class="btn btn-secondary settings-close" type="button" title="Close settings" aria-label="Close settings">&times;</button>
+      </div>
+
+      <section class="settings-section">
+        <span class="field-label">Color Theme</span>
+        <div id="theme-list" class="theme-grid" role="radiogroup" aria-label="Color theme"></div>
+      </section>
+    </div>
   </div>
 
   <script src="app.js" defer></script>

@@ -16,15 +16,178 @@
   const STATE_HUNT      = 5;
   const STATE_FINALIZED = 6;
 
-  const STATE_COLORS = {
-    [STATE_UNVISITED]: '#101726',
-    [STATE_VISITED]:   '#1c3048',
-    [STATE_FRONTIER]:  'rgba(245, 158, 11, 0.55)',
-    [STATE_WALK]:      'rgba(167, 139, 250, 0.62)',
-    [STATE_ACTIVESET]: 'rgba(45, 212, 191, 0.36)',
-    [STATE_HUNT]:      'rgba(45, 212, 191, 0.60)',
-    [STATE_FINALIZED]: '#17273c',
-  };
+  const THEME_STORAGE_KEY = 'minotaur.theme';
+  const DEFAULT_THEME = 'amber';
+
+  const THEMES = [
+    {
+      id: 'amber',
+      name: 'Obsidian Amber',
+      description: 'Charcoal surfaces with warm gold accents and ivory walls',
+      swatches: ['#111113', '#222227', '#f59e0b', '#ece6d8'],
+      isLight: false,
+      stateColors: {
+        [STATE_UNVISITED]: '#141417',
+        [STATE_VISITED]:   '#262420',
+        [STATE_FRONTIER]:  'rgba(56, 189, 248, 0.50)',
+        [STATE_WALK]:      'rgba(251, 191, 36, 0.54)',
+        [STATE_ACTIVESET]: 'rgba(45, 212, 191, 0.34)',
+        [STATE_HUNT]:      'rgba(45, 212, 191, 0.58)',
+        [STATE_FINALIZED]: '#1e1d1a',
+      },
+      wall: '#ece6d8',
+      weaveUnder: '#09090b',
+      weaveOver: '#333029',
+      laneLine: 'rgba(212, 212, 216, 0.08)',
+      active: '#f59e0b',
+      erase: '#fb7185',
+      highlightDefault: 'rgba(245, 158, 11, 0.24)',
+      highlightHunt: 'rgba(45, 212, 191, 0.20)',
+      highlightErase: 'rgba(251, 113, 133, 0.55)',
+      highlightPolyHunt: 'rgba(45, 212, 191, 0.45)',
+      highlightPolyErase: 'rgba(251, 113, 133, 0.65)',
+      hoverFill: 'rgba(245, 158, 11, 0.24)',
+      hoverStroke: 'rgba(245, 158, 11, 0.85)',
+      chevronDefault: '#fcd34d',
+      hpBarBg: 'rgba(17, 17, 19, 0.94)',
+      hpBarBorder: 'rgba(228, 228, 231, 0.72)',
+      playerLevelText: '#111113',
+    },
+    {
+      id: 'forest',
+      name: 'Forest Canopy',
+      description: 'Deep pine tones with emerald highlights and sage walls',
+      swatches: ['#0b1410', '#182b23', '#34d399', '#d6eee1'],
+      isLight: false,
+      stateColors: {
+        [STATE_UNVISITED]: '#0d1813',
+        [STATE_VISITED]:   '#1b3429',
+        [STATE_FRONTIER]:  'rgba(245, 158, 11, 0.55)',
+        [STATE_WALK]:      'rgba(163, 230, 53, 0.52)',
+        [STATE_ACTIVESET]: 'rgba(45, 212, 191, 0.34)',
+        [STATE_HUNT]:      'rgba(45, 212, 191, 0.58)',
+        [STATE_FINALIZED]: '#152a21',
+      },
+      wall: '#d6eee1',
+      weaveUnder: '#060d0a',
+      weaveOver: '#244537',
+      laneLine: 'rgba(197, 224, 210, 0.09)',
+      active: '#34d399',
+      erase: '#fb7185',
+      highlightDefault: 'rgba(52, 211, 153, 0.24)',
+      highlightHunt: 'rgba(45, 212, 191, 0.20)',
+      highlightErase: 'rgba(251, 113, 133, 0.55)',
+      highlightPolyHunt: 'rgba(45, 212, 191, 0.45)',
+      highlightPolyErase: 'rgba(251, 113, 133, 0.65)',
+      hoverFill: 'rgba(52, 211, 153, 0.24)',
+      hoverStroke: 'rgba(52, 211, 153, 0.85)',
+      chevronDefault: '#6ee7b7',
+      hpBarBg: 'rgba(11, 20, 16, 0.94)',
+      hpBarBorder: 'rgba(214, 238, 225, 0.72)',
+      playerLevelText: '#0b1410',
+    },
+    {
+      id: 'parchment',
+      name: 'Warm Parchment',
+      description: 'Light editorial paper palette with terracotta accents and ink walls',
+      swatches: ['#efe9dc', '#fffdf8', '#c2410c', '#2c241b'],
+      isLight: true,
+      stateColors: {
+        [STATE_UNVISITED]: '#e2d9c8',
+        [STATE_VISITED]:   '#fbf8f1',
+        [STATE_FRONTIER]:  'rgba(14, 165, 233, 0.38)',
+        [STATE_WALK]:      'rgba(217, 119, 6, 0.40)',
+        [STATE_ACTIVESET]: 'rgba(13, 148, 136, 0.22)',
+        [STATE_HUNT]:      'rgba(13, 148, 136, 0.38)',
+        [STATE_FINALIZED]: '#f5efe2',
+      },
+      wall: '#2c241b',
+      weaveUnder: '#cfc3ae',
+      weaveOver: '#fffdf8',
+      laneLine: 'rgba(44, 36, 27, 0.10)',
+      active: '#c2410c',
+      erase: '#e11d48',
+      highlightDefault: 'rgba(194, 65, 12, 0.20)',
+      highlightHunt: 'rgba(13, 148, 136, 0.18)',
+      highlightErase: 'rgba(225, 29, 72, 0.42)',
+      highlightPolyHunt: 'rgba(13, 148, 136, 0.34)',
+      highlightPolyErase: 'rgba(225, 29, 72, 0.50)',
+      hoverFill: 'rgba(194, 65, 12, 0.18)',
+      hoverStroke: 'rgba(194, 65, 12, 0.85)',
+      chevronDefault: '#c2410c',
+      hpBarBg: 'rgba(35, 30, 24, 0.88)',
+      hpBarBorder: 'rgba(255, 253, 248, 0.85)',
+      playerLevelText: '#ffffff',
+    },
+    {
+      id: 'crimson',
+      name: 'Crimson Forge',
+      description: 'Volcanic charcoal with ember-crimson highlights and warm walls',
+      swatches: ['#130d0f', '#261a1e', '#f43f5e', '#f3dfe3'],
+      isLight: false,
+      stateColors: {
+        [STATE_UNVISITED]: '#170f12',
+        [STATE_VISITED]:   '#2f1d22',
+        [STATE_FRONTIER]:  'rgba(250, 204, 21, 0.52)',
+        [STATE_WALK]:      'rgba(251, 146, 60, 0.56)',
+        [STATE_ACTIVESET]: 'rgba(45, 212, 191, 0.32)',
+        [STATE_HUNT]:      'rgba(45, 212, 191, 0.56)',
+        [STATE_FINALIZED]: '#26171c',
+      },
+      wall: '#f3dfe3',
+      weaveUnder: '#0a0607',
+      weaveOver: '#40272e',
+      laneLine: 'rgba(243, 223, 227, 0.09)',
+      active: '#fb7185',
+      erase: '#f43f5e',
+      highlightDefault: 'rgba(244, 63, 94, 0.24)',
+      highlightHunt: 'rgba(45, 212, 191, 0.20)',
+      highlightErase: 'rgba(244, 63, 94, 0.55)',
+      highlightPolyHunt: 'rgba(45, 212, 191, 0.45)',
+      highlightPolyErase: 'rgba(244, 63, 94, 0.65)',
+      hoverFill: 'rgba(244, 63, 94, 0.24)',
+      hoverStroke: 'rgba(244, 63, 94, 0.85)',
+      chevronDefault: '#fda4af',
+      hpBarBg: 'rgba(19, 13, 15, 0.94)',
+      hpBarBorder: 'rgba(243, 223, 227, 0.72)',
+      playerLevelText: '#130d0f',
+    },
+    {
+      id: 'slate',
+      name: 'Midnight Slate',
+      description: 'Original Minotaur deep navy palette with sky-blue highlights',
+      swatches: ['#0c111b', '#1a2438', '#38bdf8', '#dbe7f7'],
+      isLight: false,
+      stateColors: {
+        [STATE_UNVISITED]: '#101726',
+        [STATE_VISITED]:   '#1c3048',
+        [STATE_FRONTIER]:  'rgba(245, 158, 11, 0.55)',
+        [STATE_WALK]:      'rgba(167, 139, 250, 0.62)',
+        [STATE_ACTIVESET]: 'rgba(45, 212, 191, 0.36)',
+        [STATE_HUNT]:      'rgba(45, 212, 191, 0.60)',
+        [STATE_FINALIZED]: '#17273c',
+      },
+      wall: '#dbe7f7',
+      weaveUnder: '#070b12',
+      weaveOver: '#253c59',
+      laneLine: 'rgba(148, 163, 184, 0.09)',
+      active: '#38bdf8',
+      erase: '#fb7185',
+      highlightDefault: 'rgba(56, 189, 248, 0.24)',
+      highlightHunt: 'rgba(45, 212, 191, 0.20)',
+      highlightErase: 'rgba(251, 113, 133, 0.55)',
+      highlightPolyHunt: 'rgba(45, 212, 191, 0.45)',
+      highlightPolyErase: 'rgba(251, 113, 133, 0.65)',
+      hoverFill: 'rgba(56, 189, 248, 0.24)',
+      hoverStroke: 'rgba(56, 189, 248, 0.85)',
+      chevronDefault: '#7dd3fc',
+      hpBarBg: 'rgba(12, 17, 27, 0.94)',
+      hpBarBorder: 'rgba(226, 232, 240, 0.72)',
+      playerLevelText: '#0c111b',
+    },
+  ];
+
+  const THEME_MAP = Object.fromEntries(THEMES.map((t) => [t.id, t]));
 
   const OPPOSITE = {
     [WALL_NORTH]: WALL_SOUTH,
@@ -78,6 +241,8 @@
     moveQueue: [],
     moving: false,
     hudTimerId: null,
+    theme: DEFAULT_THEME,
+    settingsOpen: false,
   };
 
   // DOM references
@@ -153,13 +318,107 @@
     narrationText:   document.getElementById('narration-text'),
     canvasContainer: document.getElementById('canvas-container'),
     canvas:          document.getElementById('maze-canvas'),
+    settingsBtn:     document.getElementById('settings-btn'),
+    settingsModal:   document.getElementById('settings-modal'),
+    settingsCloseBtn: document.getElementById('settings-close-btn'),
+    themeList:       document.getElementById('theme-list'),
   };
 
   const ctx = el.canvas.getContext('2d');
 
+  // --- Theme & Settings Management ---
+
+  function getTheme() {
+    return THEME_MAP[state.theme] || THEME_MAP[DEFAULT_THEME];
+  }
+
+  function loadSavedTheme() {
+    let saved = DEFAULT_THEME;
+    try {
+      const val = localStorage.getItem(THEME_STORAGE_KEY);
+      if (val && THEME_MAP[val]) saved = val;
+    } catch {
+      // Ignore storage errors (e.g. restricted browsing contexts).
+    }
+    applyTheme(saved, false);
+  }
+
+  function applyTheme(themeId, persist = true) {
+    const chosen = THEME_MAP[themeId] ? themeId : DEFAULT_THEME;
+    state.theme = chosen;
+    document.documentElement.dataset.theme = chosen;
+
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, chosen);
+      } catch {
+        // Ignore storage write errors.
+      }
+    }
+
+    if (el.themeList) {
+      for (const card of el.themeList.querySelectorAll('.theme-card')) {
+        const active = card.dataset.themeId === chosen;
+        card.classList.toggle('active', active);
+        card.setAttribute('aria-checked', String(active));
+      }
+    }
+
+    if (state.maze) {
+      render();
+    }
+  }
+
+  function renderThemeOptions() {
+    if (!el.themeList) return;
+    el.themeList.innerHTML = '';
+    for (const t of THEMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'theme-card';
+      btn.dataset.themeId = t.id;
+      btn.setAttribute('role', 'radio');
+      const isActive = t.id === state.theme;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+
+      const swatchesHtml = t.swatches
+        .map((hex) => `<span class="theme-swatch-dot" style="background:${hex}"></span>`)
+        .join('');
+
+      btn.innerHTML = `
+        <span class="theme-swatches" aria-hidden="true">${swatchesHtml}</span>
+        <span class="theme-meta">
+          <span class="theme-name">${t.name}</span>
+          <span class="theme-desc">${t.description}</span>
+        </span>
+        <span class="theme-check">Active</span>
+      `;
+      btn.addEventListener('click', () => applyTheme(t.id, true));
+      el.themeList.appendChild(btn);
+    }
+  }
+
+  function openSettings() {
+    state.settingsOpen = true;
+    el.settingsModal.classList.remove('hidden');
+    el.settingsBtn.setAttribute('aria-expanded', 'true');
+    const activeCard = el.themeList.querySelector('.theme-card.active') || el.settingsCloseBtn;
+    if (activeCard) activeCard.focus();
+  }
+
+  function closeSettings() {
+    state.settingsOpen = false;
+    el.settingsModal.classList.add('hidden');
+    el.settingsBtn.setAttribute('aria-expanded', 'false');
+    el.settingsBtn.focus();
+  }
+
   // --- Initialization ---
 
   async function init() {
+    loadSavedTheme();
+    renderThemeOptions();
     bindEvents();
     try {
       const [topoResp, algoResp] = await Promise.all([
@@ -344,6 +603,12 @@
     });
 
     window.addEventListener('keydown', handleKeyDown);
+
+    el.settingsBtn.addEventListener('click', () => openSettings());
+    el.settingsCloseBtn.addEventListener('click', () => closeSettings());
+    el.settingsModal.addEventListener('click', (e) => {
+      if (e.target === el.settingsModal) closeSettings();
+    });
   }
 
   function syncPresetButtons() {
@@ -823,6 +1088,14 @@
   // --- Keyboard Controls ---
 
   function handleKeyDown(e) {
+    if (state.settingsOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSettings();
+      }
+      return;
+    }
+
     const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
     const typingInField = tag === 'input' || tag === 'textarea' || tag === 'select';
 
@@ -1277,6 +1550,9 @@
     const playCell = cell / playScale;
     const done = isComplete();
 
+    const theme = getTheme();
+    const stateColors = theme.stateColors;
+
     ctx.clearRect(0, 0, cssW, cssH);
 
     // 1. Cell fills (algorithm states or optional distance heatmap)
@@ -1288,10 +1564,10 @@
           const dist = state.maze.distances[idx];
           const t = dist >= 0 ? dist / maxDist : 0;
           const hue = 215 - t * 185; // Cool blue near Start -> warm amber/coral near Goal
-          const light = 22 + t * 24;
+          const light = theme.isLight ? (78 - t * 22) : (22 + t * 24);
           ctx.fillStyle = `hsl(${hue}, 72%, ${light}%)`;
         } else {
-          ctx.fillStyle = STATE_COLORS[state.cellStates[idx]] || STATE_COLORS[STATE_UNVISITED];
+          ctx.fillStyle = stateColors[state.cellStates[idx]] || stateColors[STATE_UNVISITED];
         }
         ctx.fillRect(x * cell, y * cell, cell + 0.5, cell + 0.5);
       }
@@ -1300,7 +1576,7 @@
     // 1b. Faint lane subdivision lines when playing in widened 2× corridor mode.
     if (state.player.active && playScale > 1) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+      ctx.strokeStyle = theme.laneLine;
       ctx.lineWidth = 1;
       ctx.beginPath();
       const pwCount = w * playScale;
@@ -1324,11 +1600,11 @@
     // 2. Highlight overlay (loop erase flash, hunt row scan, division line)
     if (!done && state.highlightCells && state.highlightCells.length > 0) {
       if (state.lastStepKind === 'erase_loop') {
-        ctx.fillStyle = 'rgba(251, 113, 133, 0.55)';
+        ctx.fillStyle = theme.highlightErase;
       } else if (state.lastStepKind === 'hunt') {
-        ctx.fillStyle = 'rgba(45, 212, 191, 0.20)';
+        ctx.fillStyle = theme.highlightHunt;
       } else {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
+        ctx.fillStyle = theme.highlightDefault;
       }
       for (const c of state.highlightCells) {
         ctx.fillRect(c.x * cell, c.y * cell, cell, cell);
@@ -1337,7 +1613,7 @@
 
     // 3. Active cursor cell during generation
     if (!done && state.activeCell) {
-      ctx.fillStyle = state.lastStepKind === 'erase_loop' ? '#fb7185' : '#38bdf8';
+      ctx.fillStyle = state.lastStepKind === 'erase_loop' ? theme.erase : theme.active;
       const pad = Math.max(1, cell * 0.14);
       ctx.fillRect(
         state.activeCell.x * cell + pad,
@@ -1412,7 +1688,7 @@
     }
 
     // 7. Crisp maze walls
-    ctx.strokeStyle = '#dbe7f7';
+    ctx.strokeStyle = theme.wall;
     ctx.lineWidth = Math.max(1.4, Math.min(3.0, cell * 0.095));
     ctx.lineCap = 'square';
     ctx.beginPath();
@@ -1458,14 +1734,14 @@
 
           if (mode === 1) {
             // WeaveOverNS: North-South overpass, East-West underpass tunnel
-            ctx.fillStyle = '#070b12';
+            ctx.fillStyle = theme.weaveUnder;
             ctx.fillRect(x0 + inset * 0.2, y0 + 1, inset * 0.9, cell - 2);
             ctx.fillRect(x0 + cell - inset * 1.1, y0 + 1, inset * 0.9, cell - 2);
 
-            ctx.fillStyle = '#253c59';
+            ctx.fillStyle = theme.weaveOver;
             ctx.fillRect(x0 + inset, y0 - 0.5, cell - inset * 2, cell + 1);
 
-            ctx.strokeStyle = '#dbe7f7';
+            ctx.strokeStyle = theme.wall;
             ctx.lineWidth = wallW;
             ctx.beginPath();
             ctx.moveTo(x0 + inset, y0);
@@ -1475,14 +1751,14 @@
             ctx.stroke();
           } else if (mode === 2) {
             // WeaveOverEW: East-West overpass, North-South underpass tunnel
-            ctx.fillStyle = '#070b12';
+            ctx.fillStyle = theme.weaveUnder;
             ctx.fillRect(x0 + 1, y0 + inset * 0.2, cell - 2, inset * 0.9);
             ctx.fillRect(x0 + 1, y0 + cell - inset * 1.1, cell - 2, inset * 0.9);
 
-            ctx.fillStyle = '#253c59';
+            ctx.fillStyle = theme.weaveOver;
             ctx.fillRect(x0 - 0.5, y0 + inset, cell + 1, cell - inset * 2);
 
-            ctx.strokeStyle = '#dbe7f7';
+            ctx.strokeStyle = theme.wall;
             ctx.lineWidth = wallW;
             ctx.beginPath();
             ctx.moveTo(x0, y0 + inset);
@@ -1618,11 +1894,12 @@
 
   function drawPlayerHealthAndLevel(px, py, size, player) {
     if (!player.rpgEnabled) return;
+    const theme = getTheme();
 
     // Centered bold Level digit inside the player square when large enough to read.
     if (size >= 11) {
       ctx.save();
-      ctx.fillStyle = player.defeated ? '#fecaca' : '#0c111b';
+      ctx.fillStyle = player.defeated ? '#fecaca' : theme.playerLevelText;
       ctx.font = `800 ${Math.max(8, Math.floor(size * 0.68))}px ui-monospace, SFMono-Regular, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1637,11 +1914,11 @@
     const by = py >= barH + 5 ? py - barH - 3 : py + size + 3;
     const ratio = Math.max(0, Math.min(1, (player.hp || 0) / Math.max(1, player.maxHp || 1)));
 
-    ctx.fillStyle = 'rgba(12, 17, 27, 0.94)';
+    ctx.fillStyle = theme.hpBarBg;
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
     ctx.fillStyle = ratio <= 0.30 ? '#ef4444' : (ratio <= 0.60 ? '#f59e0b' : '#22c55e');
     ctx.fillRect(bx, by, barW * ratio, barH);
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.strokeStyle = theme.hpBarBorder;
     ctx.lineWidth = 0.8;
     ctx.strokeRect(bx - 1, by - 1, barW + 2, barH + 2);
   }
@@ -1668,6 +1945,9 @@
     const tx = (x) => offX + x * scale;
     const ty = (y) => offY + y * scale;
 
+    const theme = getTheme();
+    const stateColors = theme.stateColors;
+
     ctx.clearRect(0, 0, cssW, cssH);
 
     // 1. Fill polygon cells with algorithm state or optional BFS distance heatmap.
@@ -1687,15 +1967,16 @@
       if (done && state.showHeatmap) {
         const dist = pm.cellDistances[c.id];
         const t = dist >= 0 ? dist / maxDist : 0;
-        ctx.fillStyle = `hsl(${215 - t * 185}, 72%, ${22 + t * 24}%)`;
+        const light = theme.isLight ? (78 - t * 22) : (22 + t * 24);
+        ctx.fillStyle = `hsl(${215 - t * 185}, 72%, ${light}%)`;
       } else if (hlSet && hlSet.has(c.id)) {
         ctx.fillStyle = state.lastStepKind === 'erase_loop'
-          ? 'rgba(251, 113, 133, 0.65)'
-          : 'rgba(45, 212, 191, 0.45)';
+          ? theme.highlightPolyErase
+          : theme.highlightPolyHunt;
       } else if (!done && state.activeCell === c.id) {
-        ctx.fillStyle = state.lastStepKind === 'erase_loop' ? '#fb7185' : '#38bdf8';
+        ctx.fillStyle = state.lastStepKind === 'erase_loop' ? theme.erase : theme.active;
       } else {
-        ctx.fillStyle = STATE_COLORS[state.cellStates[c.id]] || STATE_COLORS[STATE_UNVISITED];
+        ctx.fillStyle = stateColors[state.cellStates[c.id]] || stateColors[STATE_UNVISITED];
       }
       ctx.fill();
     }
@@ -1718,8 +1999,8 @@
         ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
         ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
       } else {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.fillStyle = theme.hoverFill;
+        ctx.strokeStyle = theme.hoverStroke;
       }
       ctx.fill();
       ctx.lineWidth = 2;
@@ -1786,7 +2067,7 @@
     }
 
     // 5. Crisp polygonal walls (lineCap='round' joins angled corners smoothly)
-    ctx.strokeStyle = '#dbe7f7';
+    ctx.strokeStyle = theme.wall;
     ctx.lineWidth = Math.max(1.4, Math.min(2.8, scale * 0.085));
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1866,7 +2147,7 @@
         for (const exit of state.polyOpenExits) {
           const isGoal = exit.neighbor === state.player.goalCell;
           const enemy = findLivingPolyEnemy(exit.neighbor);
-          ctx.strokeStyle = isGoal ? '#fbbf24' : (enemy ? '#f87171' : '#7dd3fc');
+          ctx.strokeStyle = isGoal ? '#fbbf24' : (enemy ? '#f87171' : theme.chevronDefault);
           ctx.save();
           ctx.translate(tx(exit.midX), ty(exit.midY));
           ctx.rotate(exit.theta);

@@ -25,6 +25,9 @@ func TestServerEndpoints(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Minotaur") {
 		t.Fatal("GET / did not return expected index.html content")
 	}
+	if !strings.Contains(rec.Body.String(), `id="settings-modal"`) || !strings.Contains(rec.Body.String(), `id="theme-list"`) {
+		t.Fatal("GET / did not include settings modal and theme selector")
+	}
 
 	// 2. GET /api/algorithms returns all 19 algorithms.
 	req = httptest.NewRequest(http.MethodGet, "/api/algorithms", nil)
