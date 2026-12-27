@@ -4,12 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Minotaur — Maze Generation Algorithm Showcase</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='%23222227' stroke='%23f59e0b' stroke-width='3'/%3E%3Cpath d='M16 4v24M4 11h24' stroke='%23f59e0b' stroke-width='4'/%3E%3C/svg%3E" />
   <script>
     (() => {
       try {
         const saved = localStorage.getItem('minotaur.theme');
-        if (saved && /^(amber|forest|parchment|crimson|slate)$/.test(saved)) {
+        if (saved && /^(amber|forest|parchment|crimson|slate|dungeon|amethyst|oceanic|cyberpunk|terminal|blueprint|alabaster)$/.test(saved)) {
           document.documentElement.dataset.theme = saved;
+        }
+        if (window.__MINOTAUR_DESKTOP__ && window.__MINOTAUR_DESKTOP__.frameless) {
+          document.documentElement.classList.add('is-desktop');
         }
       } catch {}
     })();
@@ -17,212 +21,126 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <header class="brand">
-        <div class="brand-mark" aria-hidden="true"></div>
-        <div class="brand-copy">
-          <h1>Minotaur</h1>
-          <p class="subtitle">Maze Algorithm Showcase</p>
-        </div>
-        <button id="settings-btn" class="btn btn-secondary btn-icon settings-trigger" type="button" title="Settings &amp; Themes" aria-label="Open settings" aria-haspopup="dialog" aria-expanded="false">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-        </button>
-      </header>
+  <div class="game-stage">
+    <!-- Full-bleed live canvas stage -->
+    <div id="canvas-container" class="canvas-container">
+      <canvas id="maze-canvas" aria-label="Maze generation canvas"></canvas>
+      <div id="completion-card" class="completion-card hidden" hidden role="dialog" aria-label="Puzzle complete"></div>
+    </div>
 
-      <section class="panel">
-        <label class="field-label" for="topology-select">Tile Geometry</label>
-        <select id="topology-select" class="select"></select>
-        <p id="topology-desc" class="algo-bias"></p>
+    <!-- Invisible 8-edge resize handles for frameless desktop mode -->
+    <div id="win-resize-handles" class="win-resize-handles" aria-hidden="true">
+      <div class="win-resize-handle" data-edge="n"></div>
+      <div class="win-resize-handle" data-edge="s"></div>
+      <div class="win-resize-handle" data-edge="w"></div>
+      <div class="win-resize-handle" data-edge="e"></div>
+      <div class="win-resize-handle" data-edge="nw"></div>
+      <div class="win-resize-handle" data-edge="ne"></div>
+      <div class="win-resize-handle" data-edge="sw"></div>
+      <div class="win-resize-handle" data-edge="se"></div>
+    </div>
 
-        <label class="field-label" for="algo-select">Algorithm</label>
-        <select id="algo-select" class="select"></select>
+    <!-- Invisible top drag band behind floating pills in frameless desktop mode -->
+    <div id="window-drag-strip" class="window-drag-strip" aria-hidden="true"></div>
 
-        <article id="algo-card" class="algo-card">
-          <div class="badge-row">
-            <span id="algo-category" class="badge badge-accent">—</span>
-            <span id="algo-time" class="badge">—</span>
-            <span id="algo-space" class="badge">—</span>
+    <!-- Top floating HUD stack (non-blocking wrapper) -->
+    <header class="hud-top-stack">
+      <div class="hud-top-bar">
+        <div class="hud-cluster hud-left">
+          <div class="brand-compact">
+            <div class="brand-mark" aria-hidden="true"></div>
+            <h1>Minotaur</h1>
           </div>
-          <p id="algo-how" class="algo-text"></p>
-          <p class="algo-bias"><strong>Texture &amp; Bias:</strong> <span id="algo-bias"></span></p>
-        </article>
-      </section>
-
-      <section class="panel">
-        <div class="field-grid">
-          <div id="width-group">
-            <div class="label-row">
-              <label id="width-label" class="field-label" for="width-input">Width</label>
-              <span id="width-val" class="mono-val">21</span>
-            </div>
-            <input id="width-input" type="range" min="5" max="45" value="21" />
-          </div>
-          <div id="height-group">
-            <div class="label-row">
-              <label class="field-label" for="height-input">Height</label>
-              <span id="height-val" class="mono-val">15</span>
-            </div>
-            <input id="height-input" type="range" min="5" max="35" value="15" />
-          </div>
+          <button id="toggle-gen-btn" class="hud-pill-btn is-active" type="button" title="Toggle Generator Drawer (G)" aria-controls="gen-drawer" aria-expanded="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="6" x2="20" y2="6" />
+              <line x1="4" y1="12" x2="14" y2="12" />
+              <line x1="4" y1="18" x2="18" y2="18" />
+            </svg>
+            <span class="hud-btn-label">Generate</span>
+            <kbd class="hud-kbd">G</kbd>
+          </button>
+          <button id="toggle-nav-btn" class="hud-pill-btn" type="button" title="Toggle Navigator Drawer (K)" aria-controls="nav-drawer" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8" />
+            </svg>
+            <span class="hud-btn-label">Navigate</span>
+            <kbd class="hud-kbd">K</kbd>
+          </button>
         </div>
 
-        <div class="seed-row">
-          <div class="seed-field">
-            <label class="field-label" for="seed-input">Seed (optional)</label>
-            <input id="seed-input" type="text" class="text-input" placeholder="Random" inputmode="numeric" />
+        <div class="hud-right-group">
+          <div class="hud-cluster hud-right">
+          <button id="daily-btn" class="hud-icon-btn daily-trigger" type="button" title="Daily Labyrinth" aria-label="Open Daily Labyrinth">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+              <path d="M12 14l1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4z" />
+            </svg>
+            <span class="daily-dot" aria-hidden="true"></span>
+          </button>
+          <button id="stats-btn" class="hud-icon-btn" type="button" title="Stats Dashboard (I)" aria-label="Open Stats Dashboard" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="20" x2="18" y2="10" />
+              <line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+          </button>
+          <button id="journal-btn" class="hud-icon-btn journal-trigger" type="button" title="Cartographer's Journal (J)" aria-label="Open Cartographer's Journal" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              <path d="M9 7h7M9 11h5" />
+            </svg>
+          </button>
+          <button id="settings-btn" class="hud-icon-btn settings-trigger" type="button" title="Settings &amp; Themes (O)" aria-label="Open settings" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+          <button id="sfx-btn" class="hud-icon-btn" type="button" title="Toggle Sound Effects" aria-label="Toggle sound effects" aria-pressed="false">
+            <svg class="sfx-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <svg class="sfx-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <line x1="23" y1="9" x2="17" y2="15" />
+              <line x1="17" y1="9" x2="23" y2="15" />
+            </svg>
+          </button>
+          <button id="focus-btn" class="hud-icon-btn" type="button" title="Focus Mode (F)" aria-label="Toggle Focus Mode" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+          </button>
           </div>
-          <button id="random-seed-btn" class="btn btn-secondary btn-icon" title="Generate new random seed" type="button">⟳</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <span class="field-label">Viewing Mode</span>
-        <div class="segmented" role="tablist" aria-label="Viewing mode">
-          <button class="seg-btn active" data-mode="timed" type="button">Duration</button>
-          <button class="seg-btn" data-mode="stepwise" type="button">Stepwise</button>
-          <button class="seg-btn" data-mode="instant" type="button">Instant</button>
-        </div>
-
-        <div id="timed-controls" class="mode-controls">
-          <div class="label-row">
-            <label class="field-label" for="duration-input">Animation Duration</label>
-            <span id="duration-val" class="mono-val">3.0s</span>
-          </div>
-          <input id="duration-input" type="range" min="0.5" max="30" step="0.5" value="3.0" />
-          <div class="preset-row">
-            <button class="preset-btn" data-dur="1" type="button">1s</button>
-            <button class="preset-btn active" data-dur="3" type="button">3s</button>
-            <button class="preset-btn" data-dur="5" type="button">5s</button>
-            <button class="preset-btn" data-dur="10" type="button">10s</button>
-          </div>
-        </div>
-
-        <div id="step-controls" class="mode-controls hidden">
-          <div class="step-btn-row">
-            <button id="step-start-btn" class="btn btn-secondary" title="Jump to start" type="button">⏮</button>
-            <button id="step-prev-btn" class="btn btn-secondary" title="Step backward" type="button">◀</button>
-            <button id="step-next-btn" class="btn btn-secondary" title="Step forward" type="button">▶</button>
-            <button id="step-end-btn" class="btn btn-secondary" title="Jump to completed maze" type="button">⏭</button>
-          </div>
-          <div class="label-row">
-            <label class="field-label" for="step-size-select">Step Size</label>
-            <select id="step-size-select" class="select select-compact">
-              <option value="1" selected>1 step</option>
-              <option value="5">5 steps</option>
-              <option value="25">25 steps</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="action-row">
-          <button id="generate-btn" class="btn btn-primary" type="button">Generate Maze</button>
-          <button id="play-pause-btn" class="btn btn-secondary" type="button" disabled>Pause</button>
-        </div>
-
-        <div class="scrubber-wrap">
-          <input id="step-scrubber" type="range" min="0" max="0" value="0" aria-label="Step scrubber" />
-          <div class="label-row scrubber-meta">
-            <span id="step-counter" class="mono-val">Step 0 / 0</span>
-            <span id="deadend-counter" class="mono-val">—</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <span class="field-label">Completed Maze Overlays</span>
-        <label class="toggle-row">
-          <input id="overlay-solution" type="checkbox" />
-          <span>Show BFS Solution Path</span>
-        </label>
-        <label class="toggle-row">
-          <input id="overlay-heatmap" type="checkbox" />
-          <span>Show Distance Heatmap</span>
-        </label>
-      </section>
-
-      <section class="panel player-panel">
-        <div class="label-row">
-          <span class="field-label">Player Navigation</span>
-          <span id="player-key-hint" class="key-hint">Arrow Keys</span>
-        </div>
-        <label id="opt-wide-row" class="toggle-row">
-          <input id="opt-wide" type="checkbox" checked />
-          <span>Wide Corridors (2×)</span>
-        </label>
-        <label class="toggle-row">
-          <input id="opt-enemies" type="checkbox" checked />
-          <span>Include Enemies</span>
-        </label>
-        <label id="opt-rpg-row" class="toggle-row">
-          <input id="opt-rpg" type="checkbox" checked />
-          <span>Health &amp; Leveling</span>
-        </label>
-        <div class="action-row">
-          <button id="spawn-btn" class="btn btn-accent" type="button" disabled>Spawn Player</button>
-          <button id="despawn-btn" class="btn btn-secondary" type="button" disabled>Clear</button>
-        </div>
-
-        <div id="player-hud" class="player-hud hidden">
-          <div class="hud-grid">
-            <div class="hud-stat">
-              <span class="hud-label">Cell</span>
-              <span id="hud-pos" class="hud-value">(0, 0)</span>
-            </div>
-            <div class="hud-stat">
-              <span class="hud-label">Moves</span>
-              <span id="hud-moves" class="hud-value">0</span>
-            </div>
-            <div class="hud-stat">
-              <span class="hud-label">Optimal</span>
-              <span id="hud-optimal" class="hud-value">—</span>
-            </div>
-            <div class="hud-stat">
-              <span class="hud-label">Time</span>
-              <span id="hud-time" class="hud-value">0.0s</span>
-            </div>
-          </div>
-
-          <div id="rpg-hud" class="rpg-hud hidden">
-            <div class="stat-bar-group">
-              <div class="label-row">
-                <span class="hud-label">HP</span>
-                <span id="hud-hp-text" class="mono-val">8 / 8</span>
-              </div>
-              <div class="stat-bar">
-                <div id="hud-hp-fill" class="stat-bar-fill hp" style="width: 100%"></div>
-              </div>
-            </div>
-            <div class="stat-bar-group">
-              <div class="label-row">
-                <span id="hud-level-text" class="mono-val">Lv. 1 • ATK 2</span>
-                <span id="hud-xp-text" class="mono-val">XP 0 / 3</span>
-              </div>
-              <div class="stat-bar">
-                <div id="hud-xp-fill" class="stat-bar-fill xp" style="width: 0%"></div>
-              </div>
-            </div>
-          </div>
-
-          <div id="victory-banner" class="victory-banner hidden">
-            Goal reached! Press <strong>Respawn</strong> or generate a new maze.
-          </div>
-          <div id="defeat-banner" class="defeat-banner hidden">
-            Defeated! Press <strong>Respawn</strong> (R) to try again.
+          <div id="win-controls" class="hud-cluster win-controls" role="group" aria-label="Window controls">
+            <button id="win-min-btn" class="win-ctrl-btn" type="button" title="Minimize" aria-label="Minimize window">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><line x1="1" y1="6" x2="11" y2="6" /></svg>
+            </button>
+            <button id="win-max-btn" class="win-ctrl-btn" type="button" title="Maximize" aria-label="Maximize window">
+              <svg class="win-icon-max" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
+              <svg class="win-icon-restore" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" /><path d="M3.5 3.5V1.5h7v7h-2" /></svg>
+            </button>
+            <button id="win-close-btn" class="win-ctrl-btn win-ctrl-close" type="button" title="Close" aria-label="Close window">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><line x1="2" y1="2" x2="10" y2="10" /><line x1="10" y1="2" x2="2" y2="10" /></svg>
+            </button>
           </div>
         </div>
-      </section>
-    </aside>
+      </div>
 
-    <main class="viewport">
-      <div class="status-bar">
-        <div class="status-left">
-          <span id="status-pill" class="status-pill">Ready</span>
-          <span id="status-title" class="status-title">Select an algorithm to begin</span>
-        </div>
+      <!-- Gameplay-only dynamic strip (hidden until active play telemetry/vitals/puzzle HUD is visible) -->
+      <div id="hud-play-strip" class="hud-play-strip hidden">
+        <div id="hud-live-telemetry" class="hud-live-telemetry hidden" aria-label="Live run telemetry"></div>
         <div id="viewport-vitals" class="viewport-vitals hidden" aria-label="Player health and level">
           <span id="vitals-level" class="vitals-badge">LV 1 • ATK 2</span>
           <div class="vitals-hp-wrap">
@@ -241,63 +159,701 @@
           </div>
           <span id="vitals-potions" class="vitals-potions">+ 0 Potions</span>
         </div>
-        <div id="narration-text" class="narration">Loading algorithms…</div>
+        <div id="viewport-puzzle-hud" class="viewport-puzzle-hud hidden" hidden aria-label="Puzzle timer and progress"></div>
       </div>
 
-      <div class="stage-row">
-        <div id="canvas-container" class="canvas-container">
-          <canvas id="maze-canvas" aria-label="Maze generation canvas"></canvas>
+      <!-- Contextual 3D toolbar (in-flow inside top stack) -->
+      <div id="cube3d-toolbar" class="cube3d-toolbar hidden" role="toolbar" aria-label="3D view controls">
+        <div class="cube3d-tb-group" role="group" aria-label="View mode">
+          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="cutaway" type="button" title="Cutaway view (V)">Cutaway</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="slice" type="button" title="Slice view (V)">Slice</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="exploded" type="button" title="Exploded floors (V)">Exploded</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn active" data-view-mode="xray" type="button" title="X-Ray wireframe (V)">X-Ray</button>
+        </div>
+        <div id="cube3d-slice-bar" class="cube3d-tb-group cube3d-slice-bar" role="group" aria-label="Slice selector">
+          <div id="cube3d-axis-group" class="cube3d-axis-group" role="group" aria-label="Slice axis">
+            <button class="cube3d-tb-btn cube3d-axis-btn active" data-axis="z" type="button" title="Slice along Z (floors)">Z</button>
+            <button class="cube3d-tb-btn cube3d-axis-btn" data-axis="y" type="button" title="Slice along Y (rows)">Y</button>
+            <button class="cube3d-tb-btn cube3d-axis-btn" data-axis="x" type="button" title="Slice along X (columns)">X</button>
+          </div>
+          <button id="cube3d-slice-prev" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Previous slice ([)" aria-label="Previous slice">−</button>
+          <span id="cube3d-slice-label" class="cube3d-slice-label">Z 0/4</span>
+          <button id="cube3d-slice-next" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Next slice (])" aria-label="Next slice">+</button>
+          <button id="cube3d-follow-btn" class="cube3d-tb-btn active" type="button" title="Auto-follow player slice" aria-pressed="true">Follow</button>
+        </div>
+        <div class="cube3d-tb-group" role="group" aria-label="Camera presets">
+          <button class="cube3d-tb-btn cube3d-cam-btn" data-cam="iso" type="button" title="Isometric view">Iso</button>
+          <button class="cube3d-tb-btn cube3d-cam-btn" data-cam="top" type="button" title="Top-down view">Top</button>
+          <button class="cube3d-tb-btn cube3d-cam-btn" data-cam="front" type="button" title="Front view">Front</button>
+          <button class="cube3d-tb-btn cube3d-cam-btn" data-cam="reset" type="button" title="Reset camera (C)">Reset</button>
+        </div>
+      </div>
+
+      <!-- Contextual 4D toolbar (in-flow inside top stack) -->
+      <div id="hyper4d-toolbar" class="hyper4d-toolbar hidden" role="toolbar" aria-label="4D time-travel view controls">
+        <div class="cube3d-tb-group" role="group" aria-label="4D view mode">
+          <button class="cube3d-tb-btn hyper4d-mode-btn" data-h4-mode="morph" type="button" title="Continuous Past/Future 3D morph slider (V)">Time Morph</button>
+          <button class="cube3d-tb-btn hyper4d-mode-btn" data-h4-mode="gallery" type="button" title="Time Gallery view (V)">Time Gallery</button>
+          <button class="cube3d-tb-btn hyper4d-mode-btn active" data-h4-mode="tesseract" type="button" title="Tesseract projection (V)">Tesseract</button>
+        </div>
+        <div id="hyper4d-plane-bar" class="cube3d-tb-group" role="group" aria-label="4D hyperplane orientation">
+          <button class="cube3d-tb-btn hyper4d-plane-btn active" data-h4-plane="xyz" type="button" title="XYZ space · Time T as portals (Tab)">XYZ</button>
+          <button class="cube3d-tb-btn hyper4d-plane-btn" data-h4-plane="tyz" type="button" title="90° XT rotation · Time T horizontal, X as portals (Tab)">TYZ</button>
+          <button class="cube3d-tb-btn hyper4d-plane-btn" data-h4-plane="xtz" type="button" title="90° YT rotation · Time T depthwise, Y as portals (Tab)">XTZ</button>
+          <button class="cube3d-tb-btn hyper4d-plane-btn" data-h4-plane="xyt" type="button" title="90° ZT rotation · Time T vertical, Z as portals (Tab)">XYT</button>
+        </div>
+        <div id="hyper4d-inner-bar" class="cube3d-tb-group" role="group" aria-label="Time Morph display options">
+          <button class="cube3d-tb-btn hyper4d-inner-btn active" data-h4-inner="nowalls" type="button" title="Wirey 3D morph without walls">No Walls</button>
+          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="walls" type="button" title="Show morphing walls on the selected layer">Walls</button>
+          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="exploded" type="button" title="Exploded floor stacks showing morphing walls on every layer">Exploded</button>
+          <span id="hyper4d-w-stepper" class="hyper4d-w-stepper hidden" role="group" aria-label="Wall layer selector">
+            <button id="hyper4d-w-prev" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Previous layer ([)" aria-label="Previous layer">−</button>
+            <span id="hyper4d-w-label" class="cube3d-slice-label">Z 0/3</span>
+            <button id="hyper4d-w-next" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Next layer (])" aria-label="Next layer">+</button>
+          </span>
+          <button id="hyper4d-ghost-btn" class="cube3d-tb-btn" type="button" title="Toggle adjacent era ghost overlay" aria-pressed="false">Ghost T±1</button>
+        </div>
+        <div id="hyper4d-gallery-bar" class="cube3d-tb-group hidden" role="group" aria-label="Gallery options">
+          <button id="hyper4d-rifts-btn" class="cube3d-tb-btn" type="button" title="Show all temporal rift links" aria-pressed="false">All Rifts</button>
+        </div>
+        <div id="hyper4d-time-bar" class="cube3d-tb-group" role="group" aria-label="Timeline era selector">
+          <button id="hyper4d-t-prev" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Previous era (Shift+[)" aria-label="Previous era">−</button>
+          <span id="hyper4d-t-label" class="cube3d-slice-label">T 0/3</span>
+          <button id="hyper4d-t-next" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Next era (Shift+])" aria-label="Next era">+</button>
+          <button id="hyper4d-t-follow-btn" class="cube3d-tb-btn active" type="button" title="Auto-follow player era" aria-pressed="true">Follow</button>
+        </div>
+        <div class="cube3d-tb-group" role="group" aria-label="Camera presets">
+          <button class="cube3d-tb-btn hyper4d-cam-btn" data-h4-cam="iso" type="button" title="Isometric view">Iso</button>
+          <button class="cube3d-tb-btn hyper4d-cam-btn" data-h4-cam="top" type="button" title="Top-down view">Top</button>
+          <button class="cube3d-tb-btn hyper4d-cam-btn" data-h4-cam="front" type="button" title="Front view">Front</button>
+          <button class="cube3d-tb-btn hyper4d-cam-btn" data-h4-cam="reset" type="button" title="Reset camera (C)">Reset</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Left Floating Drawer: Generator -->
+    <aside id="gen-drawer" class="floating-drawer drawer-left" aria-label="Maze generator controls">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2>Generate</h2>
+          <span class="drawer-subtitle">Geometry &amp; algorithm</span>
+        </div>
+        <div class="drawer-header-actions">
+          <button id="quick-regen-btn" class="drawer-icon-btn" type="button" title="Quick Regenerate" aria-label="Quick regenerate maze">⟳</button>
+          <button id="close-gen-btn" class="drawer-icon-btn" type="button" title="Collapse Generator (G)" aria-label="Collapse generator drawer">&times;</button>
+        </div>
+      </div>
+
+      <div class="drawer-scroll">
+        <section id="maze-info-panel" class="panel maze-info-panel" aria-label="Current maze info">
+          <div class="maze-info-top">
+            <span id="status-pill" class="status-pill">Ready</span>
+            <button id="copy-seed-btn" class="hud-seed-btn hidden" type="button" title="Copy current seed" aria-label="Copy current seed">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span class="hud-seed-label">Seed</span>
+            </button>
+          </div>
+          <div id="status-title" class="status-title maze-info-title">Select an algorithm to begin</div>
+          <div id="narration-text" class="narration maze-info-narration" aria-live="polite" aria-atomic="true">Loading algorithms…</div>
+        </section>
+
+        <section class="panel">
+          <span class="field-label">Dimension</span>
+          <div id="dim-segmented" class="segmented dim-segmented" role="group" aria-label="Maze dimension">
+            <button class="dim-btn active" data-dim="2" type="button" aria-pressed="true">2D</button>
+            <button class="dim-btn" data-dim="3" type="button" aria-pressed="false">3D</button>
+            <button class="dim-btn" data-dim="4" type="button" aria-pressed="false">4D</button>
+          </div>
+
+          <label class="field-label" for="topology-select">Tile Geometry</label>
+          <select id="topology-select" class="select"></select>
+          <p id="topology-desc" class="algo-bias"></p>
+
+          <label class="field-label" for="algo-select">Algorithm</label>
+          <select id="algo-select" class="select"></select>
+
+          <article id="algo-card" class="algo-card">
+            <div class="algo-summary-row">
+              <div class="badge-row">
+                <span id="algo-category" class="badge badge-accent">—</span>
+                <span id="algo-time" class="badge">—</span>
+                <span id="algo-space" class="badge">—</span>
+              </div>
+              <button id="algo-info-toggle" class="algo-info-toggle" type="button" aria-expanded="false" aria-controls="algo-info-body" title="Toggle algorithm notes">
+                <span>Notes</span>
+                <span class="algo-info-chevron" aria-hidden="true">▾</span>
+              </button>
+            </div>
+            <div id="algo-info-body" class="algo-info-body hidden">
+              <p id="algo-how" class="algo-text"></p>
+              <p class="algo-bias"><strong>Texture &amp; Bias:</strong> <span id="algo-bias"></span></p>
+            </div>
+          </article>
+        </section>
+
+        <section id="chaos-panel" class="panel chaos-panel hidden" aria-label="Chaos configuration">
+          <div class="label-row">
+            <span class="field-label">Chaos Controls</span>
+            <span id="chaos-summary-badge" class="badge badge-accent">Auto Mix</span>
+          </div>
+
+          <div class="chaos-field">
+            <span class="field-label">Region Layout</span>
+            <div class="segmented segmented-2" role="group" aria-label="Chaos region layout">
+              <button class="seg-btn chaos-layout-btn active" data-layout="voronoi" type="button" aria-pressed="true">Organic Voronoi</button>
+              <button class="seg-btn chaos-layout-btn" data-layout="patchwork" type="button" aria-pressed="false">Patchwork (BSP)</button>
+            </div>
+            <p id="chaos-layout-hint" class="chaos-hint"></p>
+          </div>
+
+          <div class="chaos-field">
+            <div class="label-row">
+              <label class="field-label" for="chaos-zones-input">Regions (Zones)</label>
+              <span id="chaos-zones-val" class="mono-val">Auto</span>
+            </div>
+            <input id="chaos-zones-input" type="range" min="2" max="12" value="6" />
+            <div class="preset-row">
+              <button class="preset-btn chaos-zone-preset active" data-zones="0" type="button" aria-pressed="true">Auto</button>
+              <button class="preset-btn chaos-zone-preset" data-zones="3" type="button" aria-pressed="false">3</button>
+              <button class="preset-btn chaos-zone-preset" data-zones="6" type="button" aria-pressed="false">6</button>
+              <button class="preset-btn chaos-zone-preset" data-zones="9" type="button" aria-pressed="false">9</button>
+            </div>
+          </div>
+
+          <div class="chaos-field">
+            <div class="label-row">
+              <span class="field-label">Algorithm Pool</span>
+              <div class="chaos-pool-actions">
+                <button id="chaos-pool-all" class="link-btn" type="button">All</button>
+                <button id="chaos-pool-shuffle" class="link-btn" type="button" title="Pick 4 random contrasting algorithms">Shuffle 4</button>
+                <button id="chaos-pool-clear" class="link-btn" type="button">Clear</button>
+              </div>
+            </div>
+            <div id="chaos-algo-pool" class="chaos-chip-grid" role="group" aria-label="Chaos algorithm pool"></div>
+            <p id="chaos-pool-hint" class="chaos-hint hidden"></p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="field-grid">
+            <div id="width-group">
+              <div class="label-row">
+                <label id="width-label" class="field-label" for="width-input">Width</label>
+                <span id="width-val" class="mono-val">21</span>
+              </div>
+              <input id="width-input" type="range" min="5" max="65" value="21" />
+            </div>
+            <div id="height-group">
+              <div class="label-row">
+                <label class="field-label" for="height-input">Height</label>
+                <span id="height-val" class="mono-val">15</span>
+              </div>
+              <input id="height-input" type="range" min="5" max="50" value="15" />
+            </div>
+          </div>
+
+          <div id="cube-lock-row" class="cube-lock-row hidden">
+            <label class="toggle-row">
+              <input id="cube-lock-input" type="checkbox" checked />
+              <span id="cube-lock-label">Cube (N³)</span>
+            </label>
+          </div>
+
+          <div id="depth-group" class="depth-group hidden">
+            <div class="label-row">
+              <label class="field-label" for="depth-input">Depth (Z)</label>
+              <span id="depth-val" class="mono-val">5</span>
+            </div>
+            <input id="depth-input" type="range" min="3" max="11" value="5" />
+          </div>
+
+          <div id="sizet-group" class="sizet-group hidden">
+            <div class="label-row">
+              <label class="field-label" for="sizet-input">Time (T)</label>
+              <span id="sizet-val" class="mono-val">4</span>
+            </div>
+            <input id="sizet-input" type="range" min="2" max="6" value="4" />
+          </div>
+
+          <div class="size-preset-block">
+            <span class="field-label">Size Presets</span>
+            <div class="preset-row size-preset-row" role="group" aria-label="Maze size presets">
+              <button class="preset-btn size-preset-btn" data-size-preset="sm" type="button">S</button>
+              <button class="preset-btn size-preset-btn" data-size-preset="md" type="button">M</button>
+              <button class="preset-btn size-preset-btn" data-size-preset="lg" type="button">L</button>
+              <button class="preset-btn size-preset-btn" data-size-preset="max" type="button">Max</button>
+            </div>
+          </div>
+
+          <div class="seed-row">
+            <div class="seed-field">
+              <label class="field-label" for="seed-input">Seed (optional)</label>
+              <input id="seed-input" type="text" class="text-input" placeholder="Random" inputmode="numeric" />
+            </div>
+            <button id="random-seed-btn" class="btn btn-secondary btn-icon" title="Generate new random seed" aria-label="Generate new random seed" type="button">⟳</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <span class="field-label">Viewing Mode</span>
+          <div class="segmented" role="group" aria-label="Viewing mode">
+            <button class="seg-btn active" data-mode="timed" type="button" aria-pressed="true">Duration</button>
+            <button class="seg-btn" data-mode="stepwise" type="button" aria-pressed="false">Stepwise</button>
+            <button class="seg-btn" data-mode="instant" type="button" aria-pressed="false">Instant</button>
+          </div>
+
+          <div id="timed-controls" class="mode-controls">
+            <div class="label-row">
+              <label class="field-label" for="duration-input">Animation Duration</label>
+              <span id="duration-val" class="mono-val">3.0s</span>
+            </div>
+            <input id="duration-input" type="range" min="0.5" max="30" step="0.5" value="3.0" />
+            <div class="preset-row">
+              <button class="preset-btn" data-dur="1" type="button" aria-pressed="false">1s</button>
+              <button class="preset-btn active" data-dur="3" type="button" aria-pressed="true">3s</button>
+              <button class="preset-btn" data-dur="5" type="button" aria-pressed="false">5s</button>
+              <button class="preset-btn" data-dur="10" type="button" aria-pressed="false">10s</button>
+            </div>
+          </div>
+
+          <div id="step-controls" class="mode-controls hidden">
+            <div class="step-btn-row">
+              <button id="step-start-btn" class="btn btn-secondary" title="Jump to start" aria-label="Jump to start" type="button">⏮</button>
+              <button id="step-prev-btn" class="btn btn-secondary" title="Step backward" aria-label="Step backward" type="button">◀</button>
+              <button id="step-next-btn" class="btn btn-secondary" title="Step forward" aria-label="Step forward" type="button">▶</button>
+              <button id="step-end-btn" class="btn btn-secondary" title="Jump to completed maze" aria-label="Jump to completed maze" type="button">⏭</button>
+            </div>
+            <div class="label-row">
+              <label class="field-label" for="step-size-select">Step Size</label>
+              <select id="step-size-select" class="select select-compact">
+                <option value="1" selected>1 step</option>
+                <option value="5">5 steps</option>
+                <option value="25">25 steps</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button id="generate-btn" class="btn btn-primary" type="button">Generate Maze</button>
+            <button id="play-pause-btn" class="btn btn-secondary" type="button" disabled>Pause</button>
+          </div>
+
+          <div class="scrubber-wrap">
+            <input id="step-scrubber" type="range" min="0" max="0" value="0" aria-label="Step scrubber" />
+            <div class="label-row scrubber-meta">
+              <span id="step-counter" class="mono-val">Step 0 / 0</span>
+              <span id="deadend-counter" class="mono-val">—</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <span class="field-label">Completed Maze Overlays</span>
+          <label class="toggle-row">
+            <input id="overlay-solution" type="checkbox" />
+            <span>Show BFS Solution Path</span>
+          </label>
+          <label class="toggle-row">
+            <input id="overlay-heatmap" type="checkbox" />
+            <span>Show Distance Heatmap</span>
+          </label>
+          <label id="overlay-zones-row" class="toggle-row hidden">
+            <input id="overlay-zones" type="checkbox" checked />
+            <span>Show Algorithm Zones</span>
+          </label>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Right Floating Drawer: Player Navigation & Spatial Controls -->
+    <aside id="nav-drawer" class="floating-drawer drawer-right is-collapsed" aria-label="Player navigation and spatial controls">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2>Navigate</h2>
+          <span id="player-key-hint" class="key-hint">Arrow Keys</span>
+        </div>
+        <div class="drawer-header-actions">
+          <button id="close-nav-btn" class="drawer-icon-btn" type="button" title="Collapse Navigator (K)" aria-label="Collapse navigator drawer">&times;</button>
+        </div>
+      </div>
+
+      <div class="drawer-scroll">
+        <section class="panel player-panel">
+          <div class="play-style-block">
+            <span class="field-label">Play Style</span>
+            <div id="play-style-segmented" class="segmented play-style-segmented" role="group" aria-label="Play style">
+              <button class="play-style-btn active" data-play-style="explore" type="button" aria-pressed="true">Explore</button>
+              <button class="play-style-btn" data-play-style="time_trial" type="button" aria-pressed="false">Time Trial</button>
+              <button class="play-style-btn" data-play-style="action" type="button" aria-pressed="false">Action</button>
+            </div>
+          </div>
+
+          <div id="puzzle-options" class="puzzle-options">
+            <div class="puzzle-opt-row">
+              <label class="field-label" for="opt-waystones">Waystones</label>
+              <select id="opt-waystones" class="select select-compact">
+                <option value="0" selected>Off</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </div>
+            <div class="puzzle-opt-row">
+              <label class="field-label" for="opt-fog">Lantern Fog</label>
+              <select id="opt-fog" class="select select-compact">
+                <option value="0" selected>Off</option>
+                <option value="2">2 cells</option>
+                <option value="3">3 cells</option>
+                <option value="4">4 cells</option>
+              </select>
+            </div>
+            <div id="trial-options" class="trial-options hidden">
+              <div class="puzzle-opt-col">
+                <span class="field-label">Pace Rule</span>
+                <div class="segmented segmented-2" role="group" aria-label="Pace rule">
+                  <button class="seg-btn trial-rule-btn active" data-trial-rule="zen_pace" type="button" aria-pressed="true">Zen Pace</button>
+                  <button class="seg-btn trial-rule-btn" data-trial-rule="countdown" type="button" aria-pressed="false">Countdown</button>
+                </div>
+              </div>
+              <label class="toggle-row">
+                <input id="opt-ghost" type="checkbox" checked />
+                <span>Show Ghost Pacer</span>
+              </label>
+              <button id="open-series-btn" class="btn btn-secondary btn-compact" type="button">Flow Series ▸</button>
+            </div>
+          </div>
+
+          <div id="action-options" class="action-options hidden">
+            <label id="opt-enemies-row" class="toggle-row">
+              <input id="opt-enemies" type="checkbox" checked />
+              <span>Include Enemies</span>
+            </label>
+            <label id="opt-rpg-row" class="toggle-row">
+              <input id="opt-rpg" type="checkbox" checked />
+              <span>Health &amp; Leveling</span>
+            </label>
+          </div>
+
+          <label id="opt-wide-row" class="toggle-row">
+            <input id="opt-wide" type="checkbox" checked />
+            <span>Wide Corridors (2×)</span>
+          </label>
+
+          <div class="action-row">
+            <button id="spawn-btn" class="btn btn-accent" type="button" disabled>Spawn Player</button>
+            <button id="despawn-btn" class="btn btn-secondary" type="button" disabled>Clear</button>
+          </div>
+
+          <div id="player-hud" class="player-hud hidden">
+            <div class="hud-grid">
+              <div class="hud-stat">
+                <span class="hud-label">Cell</span>
+                <span id="hud-pos" class="hud-value">(0, 0)</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Moves</span>
+                <span id="hud-moves" class="hud-value">0</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Optimal</span>
+                <span id="hud-optimal" class="hud-value">—</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Time</span>
+                <span id="hud-time" class="hud-value">0.0s</span>
+              </div>
+            </div>
+
+            <div id="rpg-hud" class="rpg-hud hidden">
+              <div class="stat-bar-group">
+                <div class="label-row">
+                  <span class="hud-label">HP</span>
+                  <span id="hud-hp-text" class="mono-val">8 / 8</span>
+                </div>
+                <div class="stat-bar">
+                  <div id="hud-hp-fill" class="stat-bar-fill hp" style="width: 100%"></div>
+                </div>
+              </div>
+              <div class="stat-bar-group">
+                <div class="label-row">
+                  <span id="hud-level-text" class="mono-val">Lv. 1 • ATK 2</span>
+                  <span id="hud-xp-text" class="mono-val">XP 0 / 3</span>
+                </div>
+                <div class="stat-bar">
+                  <div id="hud-xp-fill" class="stat-bar-fill xp" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div id="victory-banner" class="victory-banner hidden" role="status" aria-live="polite">
+              Goal reached! Press <strong>Respawn</strong> or generate a new maze.
+            </div>
+            <div id="defeat-banner" class="defeat-banner hidden" role="status" aria-live="polite">
+              Defeated! Press <strong>Respawn</strong> (R) to try again.
+            </div>
+          </div>
+        </section>
+
+        <div class="nav-spatial-slot">
+          <div id="poly-compass-panel" class="compass-panel hidden" aria-label="Dynamic directional controls">
+            <div class="label-row">
+              <span class="field-label">Move Controls</span>
+              <span id="compass-cell-badge" class="mono-val">#0</span>
+            </div>
+            <div id="compass-dial" class="compass-dial" role="group" aria-label="Available exits">
+              <div class="compass-center" aria-hidden="true"></div>
+            </div>
+            <div id="compass-exit-list" class="compass-exit-list"></div>
+            <p class="compass-hint">Click an arrow, press <strong>1–6</strong>, or click an adjacent tile.</p>
+          </div>
+
+          <div id="cube3d-panel" class="cube3d-panel hidden" aria-label="3D slice and navigation panel">
+            <div class="label-row">
+              <span class="field-label">Slice &amp; Move</span>
+              <span id="cube3d-coord-badge" class="mono-val">(0, 0, 0)</span>
+            </div>
+            <div class="cube3d-slice-wrap">
+              <canvas id="cube3d-slice-canvas" aria-label="2D cross-section slice"></canvas>
+            </div>
+            <div id="cube3d-layer-strip" class="cube3d-layer-strip" role="group" aria-label="Layer quick-jump"></div>
+            <div id="cube3d-move-pad" class="cube3d-move-pad" role="group" aria-label="6-way directional pad"></div>
+            <div id="cube3d-exit-list" class="cube3d-exit-list"></div>
+            <p class="compass-hint">Arrows/WASD move · <strong>E/Q</strong> Up/Down · <strong>V</strong> mode · <strong>C</strong> reset cam</p>
+          </div>
+
+          <div id="hyper4d-panel" class="hyper4d-panel hidden" aria-label="4D time-travel navigator panel">
+            <div class="label-row">
+              <span class="field-label">Time &amp; Move</span>
+              <span id="hyper4d-coord-badge" class="mono-val">(0, 0, 0, T0)</span>
+            </div>
+            <div id="hyper4d-time-strip" class="hyper4d-time-strip" role="group" aria-label="Timeline era quick-jump"></div>
+            <div class="cube3d-slice-wrap">
+              <canvas id="hyper4d-slice-canvas" aria-label="2D time-slice cross-section"></canvas>
+            </div>
+            <div id="hyper4d-layer-strip" class="cube3d-layer-strip" role="group" aria-label="Floor Z quick-jump"></div>
+            <div id="hyper4d-move-pad" class="cube3d-move-pad" role="group" aria-label="8-way directional pad"></div>
+            <div id="hyper4d-exit-list" class="cube3d-exit-list"></div>
+            <p class="compass-hint">Arrows/WASD planar · <strong>E/Q</strong> Up/Down · <strong>X/Z</strong> Portal · <strong>Tab</strong> 4D swap · <strong>V</strong> mode · <strong>C</strong> reset</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom Floating HUD Dock -->
+    <footer class="hud-bottom-stack">
+      <div id="zone-legend" class="zone-legend hidden" aria-label="Algorithm zones legend"></div>
+
+      <div id="hyper4d-morph-bar" class="hyper4d-morph-bar hidden" role="group" aria-label="Continuous Past/Future 4D morph slider">
+        <button id="hyper4d-morph-past" class="cube3d-tb-btn hyper4d-morph-step past" type="button" title="Glide toward Past" aria-label="Glide toward Past">⏪ Past</button>
+        <div class="hyper4d-morph-track-wrap">
+          <input id="hyper4d-morph-slider" class="hyper4d-morph-slider" type="range" min="0" max="3" step="0.01" value="0" aria-label="Morph between Past and Future slices" />
+          <div id="hyper4d-morph-ticks" class="hyper4d-morph-ticks" aria-hidden="true"></div>
+        </div>
+        <button id="hyper4d-morph-future" class="cube3d-tb-btn hyper4d-morph-step future" type="button" title="Glide toward Future" aria-label="Glide toward Future">Future ⏩</button>
+        <span id="hyper4d-morph-val" class="hyper4d-morph-val">T 0.00</span>
+        <button id="hyper4d-morph-play" class="cube3d-tb-btn hyper4d-morph-play" type="button" title="Auto-sweep smoothly through Past and Future" aria-label="Auto-sweep through Past and Future" aria-pressed="false">▶ Sweep</button>
+      </div>
+
+      <div class="hud-bottom-row">
+        <div class="hud-bottom-left">
+          <div id="legend-popover" class="legend-popover hidden" role="region" aria-label="Color legend">
+            <span class="legend-item"><i class="swatch sw-unvisited"></i>Unvisited</span>
+            <span class="legend-item"><i class="swatch sw-visited"></i>Maze Path</span>
+            <span class="legend-item"><i class="swatch sw-active"></i>Active</span>
+            <span class="legend-item"><i class="swatch sw-frontier"></i>Frontier</span>
+            <span class="legend-item"><i class="swatch sw-walk"></i>Random Walk</span>
+            <span class="legend-item"><i class="swatch sw-erase"></i>Loop Erased</span>
+            <span class="legend-item"><i class="swatch sw-hunt"></i>Hunt / Divide</span>
+            <span class="legend-item"><i class="swatch sw-start"></i>Start</span>
+            <span class="legend-item"><i class="swatch sw-goal"></i>Goal</span>
+            <span class="legend-item"><i class="swatch sw-player"></i>Player</span>
+            <span class="legend-item"><i class="swatch sw-waystone"></i>Waystone</span>
+            <span class="legend-item"><i class="swatch sw-ghost"></i>Ghost Orb</span>
+            <span class="legend-item"><i class="swatch sw-potion"></i>Potion</span>
+            <span class="legend-item"><i class="swatch sw-scout"></i>Scout</span>
+            <span class="legend-item"><i class="swatch sw-brute"></i>Brute</span>
+            <span class="legend-item"><i class="swatch sw-stalker"></i>Stalker</span>
+          </div>
+          <button id="toggle-legend-btn" class="hud-pill-btn" type="button" title="Toggle Color Legend (L)" aria-controls="legend-popover" aria-expanded="false">
+            <span class="hud-btn-label">Legend</span>
+            <kbd class="hud-kbd">L</kbd>
+          </button>
         </div>
 
-        <aside id="poly-compass-panel" class="compass-panel hidden" aria-label="Dynamic directional controls">
-          <div class="label-row">
-            <span class="field-label">Move Controls</span>
-            <span id="compass-cell-badge" class="mono-val">#0</span>
-          </div>
-          <div id="compass-dial" class="compass-dial" role="group" aria-label="Available exits">
-            <div class="compass-center" aria-hidden="true"></div>
-          </div>
-          <div id="compass-exit-list" class="compass-exit-list"></div>
-          <p class="compass-hint">Click an arrow, press <strong>1–6</strong>, or click an adjacent tile.</p>
-        </aside>
-      </div>
+        <div id="quick-playback-bar" class="quick-playback-bar" role="group" aria-label="Quick generation playback">
+          <button id="qb-generate-btn" class="qb-btn qb-btn-primary" type="button" title="Generate new maze">Generate</button>
+          <button id="qb-play-btn" class="qb-btn" type="button" title="Play or pause animation (Space)" aria-label="Play or pause" disabled>⏯</button>
+          <button id="qb-prev-btn" class="qb-btn" type="button" title="Step backward" aria-label="Step backward" disabled>◀</button>
+          <button id="qb-next-btn" class="qb-btn" type="button" title="Step forward" aria-label="Step forward" disabled>▶</button>
+          <span id="qb-step-counter" class="qb-counter">0 / 0</span>
+        </div>
 
-      <footer class="legend">
-        <span class="legend-item"><i class="swatch sw-unvisited"></i>Unvisited</span>
-        <span class="legend-item"><i class="swatch sw-visited"></i>Maze Path</span>
-        <span class="legend-item"><i class="swatch sw-active"></i>Active</span>
-        <span class="legend-item"><i class="swatch sw-frontier"></i>Frontier</span>
-        <span class="legend-item"><i class="swatch sw-walk"></i>Random Walk</span>
-        <span class="legend-item"><i class="swatch sw-erase"></i>Loop Erased</span>
-        <span class="legend-item"><i class="swatch sw-hunt"></i>Hunt / Divide</span>
-        <span class="legend-item"><i class="swatch sw-start"></i>Start</span>
-        <span class="legend-item"><i class="swatch sw-goal"></i>Goal</span>
-        <span class="legend-item"><i class="swatch sw-player"></i>Player</span>
-        <span class="legend-item"><i class="swatch sw-potion"></i>Potion</span>
-        <span class="legend-item"><i class="swatch sw-scout"></i>Scout</span>
-        <span class="legend-item"><i class="swatch sw-brute"></i>Brute</span>
-        <span class="legend-item"><i class="swatch sw-stalker"></i>Stalker</span>
-      </footer>
-    </main>
+        <div class="hud-bottom-right">
+          <button id="quick-play-btn" class="hud-pill-btn hud-play-pill" type="button" title="Spawn or respawn player (R)" disabled>Spawn</button>
+          <button id="hotkeys-btn" class="hud-icon-btn hud-help-btn" type="button" title="Keyboard Shortcuts (?)" aria-label="Open keyboard shortcuts" aria-haspopup="dialog" aria-expanded="false">?</button>
+        </div>
+      </div>
+    </footer>
   </div>
 
-  <div id="settings-modal" class="modal-backdrop hidden" role="presentation">
-    <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <!-- Non-blocking Floating Right Settings Drawer (live theme preview) -->
+  <div id="settings-modal" class="settings-drawer-host hidden" role="presentation" aria-hidden="true" hidden>
+    <div class="settings-dialog settings-drawer" role="dialog" aria-modal="false" aria-labelledby="settings-title">
       <div class="settings-header">
         <div>
           <h2 id="settings-title">Settings</h2>
-          <p class="settings-subtitle">Customize the UI and maze color theme</p>
+          <p class="settings-subtitle">Live theme preview &amp; interface preferences</p>
         </div>
-        <button id="settings-close-btn" class="btn btn-secondary settings-close" type="button" title="Close settings" aria-label="Close settings">&times;</button>
+        <button id="settings-close-btn" class="btn btn-secondary settings-close" type="button" title="Close settings (O / Esc)" aria-label="Close settings">&times;</button>
       </div>
 
       <section class="settings-section">
-        <span class="field-label">Color Theme</span>
+        <div class="label-row">
+          <span class="field-label">Color Theme</span>
+          <div class="theme-filter-row" role="group" aria-label="Filter themes">
+            <button class="theme-filter-btn active" data-theme-filter="all" type="button" aria-pressed="true">All</button>
+            <button class="theme-filter-btn" data-theme-filter="dark" type="button" aria-pressed="false">Dark</button>
+            <button class="theme-filter-btn" data-theme-filter="arcade" type="button" aria-pressed="false">Arcade</button>
+            <button class="theme-filter-btn" data-theme-filter="light" type="button" aria-pressed="false">Light</button>
+          </div>
+        </div>
         <div id="theme-list" class="theme-grid" role="radiogroup" aria-label="Color theme"></div>
+      </section>
+
+      <section class="settings-section settings-prefs-section">
+        <span class="field-label">Preferences</span>
+        <label class="toggle-row">
+          <input id="pref-auto-collapse-gen" type="checkbox" checked />
+          <span>Auto-collapse Generate drawer when playing</span>
+        </label>
+        <label class="toggle-row">
+          <input id="pref-auto-open-nav" type="checkbox" checked />
+          <span>Auto-open Navigate drawer in 3D/4D/Poly</span>
+        </label>
+        <label class="toggle-row">
+          <input id="pref-sfx-enabled" type="checkbox" />
+          <span>Enable synthesized sound effects (SFX)</span>
+        </label>
+        <label class="toggle-row">
+          <input id="pref-show-legend" type="checkbox" />
+          <span>Keep color legend expanded by default</span>
+        </label>
+        <label class="toggle-row">
+          <input id="pref-compact-hud" type="checkbox" />
+          <span>Compact top HUD strip</span>
+        </label>
+        <button id="open-hotkeys-from-settings" class="btn btn-secondary btn-compact" type="button">Keyboard Shortcuts…</button>
       </section>
     </div>
   </div>
 
+  <!-- Stats Dashboard Modal -->
+  <div id="stats-modal" class="modal-backdrop stats-modal hidden" role="presentation" aria-hidden="true" hidden>
+    <div class="stats-dialog" role="dialog" aria-modal="true" aria-labelledby="stats-title">
+      <div class="settings-header journal-header">
+        <div>
+          <h2 id="stats-title">Stats Dashboard</h2>
+          <p class="settings-subtitle">Lifetime performance, combat logs, breakdowns &amp; run history</p>
+        </div>
+        <button class="btn btn-secondary settings-close" type="button" data-stats-close title="Close stats (Esc)" aria-label="Close Stats Dashboard">&times;</button>
+      </div>
+      <div class="stats-tabs" role="tablist" aria-label="Stats sections">
+        <button id="stats-tab-overview" class="stats-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="stats-body" tabindex="0" data-stats-tab="overview">Overview</button>
+        <button id="stats-tab-combat" class="stats-tab" type="button" role="tab" aria-selected="false" aria-controls="stats-body" tabindex="-1" data-stats-tab="combat">Combat</button>
+        <button id="stats-tab-breakdown" class="stats-tab" type="button" role="tab" aria-selected="false" aria-controls="stats-body" tabindex="-1" data-stats-tab="breakdown">Breakdown</button>
+        <button id="stats-tab-history" class="stats-tab" type="button" role="tab" aria-selected="false" aria-controls="stats-body" tabindex="-1" data-stats-tab="history">History</button>
+      </div>
+      <div id="stats-body" class="stats-body" role="tabpanel" aria-labelledby="stats-tab-overview" tabindex="0"></div>
+    </div>
+  </div>
+
+  <!-- Cartographer's Journal Modal -->
+  <div id="journal-modal" class="modal-backdrop journal-modal" role="presentation" aria-hidden="true" hidden>
+    <div class="journal-dialog" role="dialog" aria-modal="true" aria-labelledby="journal-title">
+      <div class="settings-header journal-header">
+        <div>
+          <h2 id="journal-title">Cartographer's Journal</h2>
+          <p class="settings-subtitle">Daily labyrinths, curated studies, atlas &amp; personal records</p>
+        </div>
+        <button class="btn btn-secondary settings-close" type="button" data-journal-close title="Close journal (Esc)" aria-label="Close Cartographer's Journal">&times;</button>
+      </div>
+      <div class="journal-tabs" role="tablist" aria-label="Journal sections">
+        <button id="journal-tab-daily" class="journal-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="journal-body" tabindex="0" data-journal-tab="daily">Daily</button>
+        <button id="journal-tab-studies" class="journal-tab" type="button" role="tab" aria-selected="false" aria-controls="journal-body" tabindex="-1" data-journal-tab="studies">Studies</button>
+        <button id="journal-tab-atlas" class="journal-tab" type="button" role="tab" aria-selected="false" aria-controls="journal-body" tabindex="-1" data-journal-tab="atlas">Atlas</button>
+        <button id="journal-tab-records" class="journal-tab" type="button" role="tab" aria-selected="false" aria-controls="journal-body" tabindex="-1" data-journal-tab="records">Records</button>
+      </div>
+      <div id="journal-body" class="journal-body" role="tabpanel" aria-labelledby="journal-tab-daily" tabindex="0"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Reference Modal -->
+  <div id="hotkeys-modal" class="modal-backdrop hotkeys-modal hidden" role="presentation" aria-hidden="true" hidden>
+    <div class="hotkeys-dialog" role="dialog" aria-modal="true" aria-labelledby="hotkeys-title">
+      <div class="settings-header">
+        <div>
+          <h2 id="hotkeys-title">Keyboard Controls</h2>
+          <p class="settings-subtitle">Quick reference for navigation, cameras &amp; shortcuts</p>
+        </div>
+        <button id="hotkeys-close-btn" class="btn btn-secondary settings-close" type="button" title="Close shortcuts (Esc)" aria-label="Close keyboard shortcuts">&times;</button>
+      </div>
+      <div class="hotkeys-grid">
+        <section class="hotkeys-group">
+          <h3>Movement</h3>
+          <dl class="hotkeys-list">
+            <div class="hotkeys-row"><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>↑↓←→</kbd></dt><dd>Move along maze corridors</dd></div>
+            <div class="hotkeys-row"><dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Follow radial exit on polygonal tiles</dd></div>
+            <div class="hotkeys-row"><dt><kbd>E</kbd> / <kbd>Q</kbd></dt><dd>Climb up / down (3D &amp; 4D)</dd></div>
+            <div class="hotkeys-row"><dt><kbd>X</kbd> / <kbd>Z</kbd></dt><dd>Step through Future / Past portal (4D)</dd></div>
+            <div class="hotkeys-row"><dt><kbd>R</kbd></dt><dd>Respawn player at start</dd></div>
+          </dl>
+        </section>
+        <section class="hotkeys-group">
+          <h3>3D / 4D Camera &amp; Slicing</h3>
+          <dl class="hotkeys-list">
+            <div class="hotkeys-row"><dt><kbd>Drag</kbd></dt><dd>Orbit 3D/4D camera</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Scroll</kbd></dt><dd>Zoom camera</dd></div>
+            <div class="hotkeys-row"><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next slice layer</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Shift</kbd>+<kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous / next 4D time era</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Tab</kbd></dt><dd>Cycle 4D hyperplane orientation</dd></div>
+            <div class="hotkeys-row"><dt><kbd>V</kbd> / <kbd>C</kbd></dt><dd>Cycle view mode / reset camera</dd></div>
+          </dl>
+        </section>
+        <section class="hotkeys-group">
+          <h3>Generation Playback</h3>
+          <dl class="hotkeys-list">
+            <div class="hotkeys-row"><dt><kbd>Space</kbd></dt><dd>Play / pause generation animation</dd></div>
+            <div class="hotkeys-row"><dt><kbd>H</kbd></dt><dd>Toggle BFS hint path (while playing)</dd></div>
+            <div class="hotkeys-row"><dt><kbd>U</kbd></dt><dd>Undo last move (Explore mode)</dd></div>
+          </dl>
+        </section>
+        <section class="hotkeys-group">
+          <h3>Floating Menus &amp; Shortcuts</h3>
+          <dl class="hotkeys-list">
+            <div class="hotkeys-row"><dt><kbd>G</kbd></dt><dd>Toggle Generate drawer</dd></div>
+            <div class="hotkeys-row"><dt><kbd>K</kbd></dt><dd>Toggle Navigate drawer</dd></div>
+            <div class="hotkeys-row"><dt><kbd>F</kbd></dt><dd>Toggle Focus mode</dd></div>
+            <div class="hotkeys-row"><dt><kbd>L</kbd></dt><dd>Toggle color legend popover</dd></div>
+            <div class="hotkeys-row"><dt><kbd>I</kbd> / <kbd>J</kbd> / <kbd>O</kbd></dt><dd>Stats / Journal / Settings</dd></div>
+            <div class="hotkeys-row"><dt><kbd>?</kbd> / <kbd>Esc</kbd></dt><dd>Shortcuts modal / close active overlay</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="profile.js" defer></script>
+  <script src="sfx.js" defer></script>
+  <script src="stats.js" defer></script>
+  <script src="gamification.js" defer></script>
+  <script src="cube3d.js" defer></script>
+  <script src="hyper4d.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

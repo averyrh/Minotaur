@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -9,37 +10,109 @@ import (
 	"minotaur/internal/maze"
 )
 
-func (s *Session) spawnPolyLocked(opts SpawnOptions) {
-	if !opts.Enemies {
-		opts.RPG = false
+func graphMeta(res *maze.GenerationResult) (startCell, goalCell int, optimalCells, cellDistances []int, ok bool) {
+	if res == nil {
+		return 0, 0, nil, nil, false
 	}
+	if res.Hyper4D != nil {
+		return res.Hyper4D.StartCell, res.Hyper4D.GoalCell, res.Hyper4D.OptimalCells, res.Hyper4D.CellDistances, true
+	}
+	if res.Cube3D != nil {
+		return res.Cube3D.StartCell, res.Cube3D.GoalCell, res.Cube3D.OptimalCells, res.Cube3D.CellDistances, true
+	}
+	if res.Poly != nil {
+		return res.Poly.StartCell, res.Poly.GoalCell, res.Poly.OptimalCells, res.Poly.CellDistances, true
+	}
+	return 0, 0, nil, nil, false
+}
+
+func (s *Session) syncPos3DLocked() {
+	if s.Result == nil || s.Result.Cube3D == nil {
+		return
+	}
+	c := maze.CellCoord3D(s.Result.Cube3D, s.player.PosCell)
+	s.player.Pos3D = &c
+}
+
+func (s *Session) syncPos4DLocked() {
+	if s.Result == nil || s.Result.Hyper4D == nil {
+		return
+	}
+	c := maze.CellCoord4D(s.Result.Hyper4D, s.player.PosCell)
+	s.player.Pos4D = &c
+}
+
+func dirTo3D(dir maze.Direction) (maze.Direction3D, bool) {
+	switch dir {
+	case maze.North:
+		return maze.Dir3North, true
+	case maze.East:
+		return maze.Dir3East, true
+	case maze.South:
+		return maze.Dir3South, true
+	case maze.West:
+		return maze.Dir3West, true
+	default:
+		return 0, false
+	}
+}
+
+func dirTo4D(dir maze.Direction) (maze.Direction4D, bool) {
+	switch dir {
+	case maze.North:
+		return maze.Dir4North, true
+	case maze.East:
+		return maze.Dir4East, true
+	case maze.South:
+		return maze.Dir4South, true
+	case maze.West:
+		return maze.Dir4West, true
+	default:
+		return 0, false
+	}
+}
+
+func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 	opts.WideCorridors = false
 
 	s.rng = rand.New(rand.NewPCG(s.Result.Seed^0x517cc1b727220a95, s.Result.Seed+1))
 	s.turnCount = 0
 	s.nextPotionID = 0
-	s.startedAt = time.Now()
+	s.history = nil
+	s.backtracks = 0
+	s.revealedSet = nil
+	s.optimalTourPath = nil
+
+	timerStarted := true
+	if opts.FirstMoveClock {
+		s.startedAt = time.Time{}
+		timerStarted = false
+	} else {
+		s.startedAt = time.Now()
+	}
 
 	enemies := []Enemy{}
 	if opts.Enemies {
 		enemies = spawnPolyEnemies(s.Result, s.rng)
 	}
 
-	optMoves := 0
-	if len(s.Result.Poly.OptimalCells) > 0 {
-		optMoves = len(s.Result.Poly.OptimalCells) - 1
-	}
+	startCell, goalCell, _, _, _ := graphMeta(s.Result)
+	waystones := placePolyWaystones(s.Result, s.polyGraph, startCell, goalCell, opts.WaystoneCount)
+	optMoves, tourCells := computePolyTour(s.polyGraph, startCell, goalCell, waystones)
+	s.optimalTourCells = tourCells
+
+	par := computeParTargets(s.Result.Topology, optMoves, false, opts.FogRadius, len(waystones), opts.TrialRule)
 
 	p := PlayerState{
 		Active:         true,
 		Topology:       s.Result.Topology,
-		PosCell:        s.Result.Poly.StartCell,
-		StartCell:      s.Result.Poly.StartCell,
-		GoalCell:       s.Result.Poly.GoalCell,
-		VisitedCells:   []int{s.Result.Poly.StartCell},
+		PosCell:        startCell,
+		StartCell:      startCell,
+		GoalCell:       goalCell,
+		VisitedCells:   []int{startCell},
 		Visited:        []maze.Coord{},
 		Moves:          0,
-		Solved:         s.Result.Poly.StartCell == s.Result.Poly.GoalCell,
+		Solved:         startCell == goalCell,
 		Defeated:       false,
 		ElapsedMs:      0,
 		EnemiesEnabled: opts.Enemies,
@@ -49,6 +122,41 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 		OptimalMoves:   optMoves,
 		Enemies:        enemies,
 		Potions:        []Potion{},
+		PlayMode:       opts.PlayMode,
+		TrialRule:      opts.TrialRule,
+		FirstMoveClock: opts.FirstMoveClock,
+		TimerStarted:   timerStarted,
+		TimedOut:       false,
+		Par:            &par,
+		Waystones:      waystones,
+		FogRadius:      opts.FogRadius,
+		AllowUndo:      opts.AllowUndo,
+		HintsUsed:      0,
+		UndoCount:      0,
+	}
+	if s.Result.Hyper4D != nil {
+		w, h, d, sizeT := s.Result.Hyper4D.Width, s.Result.Hyper4D.Height, s.Result.Hyper4D.Depth, s.Result.Hyper4D.SizeT
+		start4 := maze.CellCoord4D(s.Result.Hyper4D, startCell)
+		goal4 := maze.CellCoord4D(s.Result.Hyper4D, goalCell)
+		pos4 := start4
+		p.Pos4D = &pos4
+		p.Start4D = &start4
+		p.Goal4D = &goal4
+		p.PlayWidth = w
+		p.PlayHeight = h
+		p.PlayDepth = d
+		p.PlaySizeT = sizeT
+	} else if s.Result.Cube3D != nil {
+		w, h, d := s.Result.Cube3D.Width, s.Result.Cube3D.Height, s.Result.Cube3D.Depth
+		start3 := maze.CellCoord3D(s.Result.Cube3D, startCell)
+		goal3 := maze.CellCoord3D(s.Result.Cube3D, goalCell)
+		pos3 := start3
+		p.Pos3D = &pos3
+		p.Start3D = &start3
+		p.Goal3D = &goal3
+		p.PlayWidth = w
+		p.PlayHeight = h
+		p.PlayDepth = d
 	}
 	if opts.RPG {
 		p.Level = 1
@@ -59,6 +167,12 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 		p.XPToNext = baseXPToNext
 	}
 	s.player = p
+	s.syncPos3DLocked()
+	s.syncPos4DLocked()
+	s.recomputeFogLocked()
+	if s.player.Solved {
+		s.buildSummaryLocked()
+	}
 	if opts.RPG {
 		initPotions := max(2, min(4, len(enemies)/2))
 		s.spawnPolyPotionsLocked(initPotions)
@@ -66,23 +180,41 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 }
 
 func spawnPolyEnemies(res *maze.GenerationResult, rng *rand.Rand) []Enemy {
-	pm := res.Poly
-	total := len(pm.Cells)
+	startCell, goalCell, _, cellDistances, ok := graphMeta(res)
+	if !ok {
+		return []Enemy{}
+	}
+	total := 0
+	if res.Hyper4D != nil {
+		if res.Hyper4D.BasePoly != nil {
+			total = res.Hyper4D.LayerCells * res.Hyper4D.Depth * res.Hyper4D.SizeT
+		} else {
+			total = res.Hyper4D.Width * res.Hyper4D.Height * res.Hyper4D.Depth * res.Hyper4D.SizeT
+		}
+	} else if res.Cube3D != nil {
+		if res.Cube3D.BasePoly != nil {
+			total = res.Cube3D.LayerCells * res.Cube3D.Depth
+		} else {
+			total = res.Cube3D.Width * res.Cube3D.Height * res.Cube3D.Depth
+		}
+	} else if res.Poly != nil {
+		total = len(res.Poly.Cells)
+	}
 	targetCount := total / 28
 	if targetCount < 3 {
 		targetCount = 3
 	}
-	if targetCount > 12 {
-		targetCount = 12
+	if targetCount > 18 {
+		targetCount = 18
 	}
 
 	collect := func(minDist int) []int {
 		out := make([]int, 0, total)
 		for cid := 0; cid < total; cid++ {
-			if cid == pm.StartCell || cid == pm.GoalCell {
+			if cid == startCell || cid == goalCell {
 				continue
 			}
-			if cid < len(pm.CellDistances) && pm.CellDistances[cid] >= minDist {
+			if cid < len(cellDistances) && cellDistances[cid] >= minDist {
 				out = append(out, cid)
 			}
 		}
@@ -114,8 +246,8 @@ func spawnPolyEnemies(res *maze.GenerationResult, rng *rand.Rand) []Enemy {
 	hasBrute, hasStalker := false, false
 	for _, cid := range candidates {
 		d := 0
-		if cid < len(pm.CellDistances) {
-			d = pm.CellDistances[cid]
+		if cid < len(cellDistances) {
+			d = cellDistances[cid]
 		}
 		ratio := float64(d) / float64(maxDist)
 		kind := EnemyScout
@@ -159,7 +291,7 @@ func spawnPolyEnemies(res *maze.GenerationResult, rng *rand.Rand) []Enemy {
 	return enemies
 }
 
-func (s *Session) resolvePolyDirectionLocked(curCell int, dir maze.Direction) (int, bool) {
+func (s *Session) resolvePrismPlanarDirectionLocked(curCell int, dir maze.Direction, sameLayerFn func(neighbor int) bool) (int, bool) {
 	dx, dy := dir.Delta()
 	tx := float64(dx)
 	ty := float64(dy)
@@ -169,6 +301,9 @@ func (s *Session) resolvePolyDirectionLocked(curCell int, dir maze.Direction) (i
 	bestDot := 0.30 // ~72° cone so every angled hex/pentagon/triangle/polar passage is reachable.
 	for _, a := range s.polyGraph.Adj[curCell] {
 		if !s.polyGraph.Edges[a.EdgeID].Open {
+			continue
+		}
+		if sameLayerFn != nil && !sameLayerFn(a.Neighbor) {
 			continue
 		}
 		nCenter := s.polyGraph.Cells[a.Neighbor].Center
@@ -187,6 +322,10 @@ func (s *Session) resolvePolyDirectionLocked(curCell int, dir maze.Direction) (i
 	return bestCell, bestCell != -1
 }
 
+func (s *Session) resolvePolyDirectionLocked(curCell int, dir maze.Direction) (int, bool) {
+	return s.resolvePrismPlanarDirectionLocked(curCell, dir, nil)
+}
+
 func (s *Session) movePolyDirLocked(dir maze.Direction) (MoveResult, error) {
 	nextCell, ok := s.resolvePolyDirectionLocked(s.player.PosCell, dir)
 	if !ok {
@@ -197,6 +336,298 @@ func (s *Session) movePolyDirLocked(dir maze.Direction) (MoveResult, error) {
 			Player:    s.snapshotLocked(),
 		}, nil
 	}
+	return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+}
+
+// Move3D attempts to advance the player one cell in a 3D cubic lattice direction.
+func (s *Session) Move3D(dir maze.Direction3D) (MoveResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.player.Active {
+		return MoveResult{}, ErrPlayerInactive
+	}
+	if s.Result == nil || s.Result.Cube3D == nil {
+		return MoveResult{}, errors.New("move3d only applies to cube3d mazes")
+	}
+
+	if !s.player.Solved && !s.player.Defeated && !s.player.TimedOut && s.player.TimerStarted && !s.startedAt.IsZero() {
+		s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if s.checkTimeoutLocked() {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   false,
+				Direction: dir.String(),
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
+	}
+	if s.player.Solved || s.player.Defeated || s.player.TimedOut {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   false,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
+	s.player.LastEvent = ""
+	return s.move3DLocked(dir)
+}
+
+func (s *Session) move3DLocked(dir maze.Direction3D) (MoveResult, error) {
+	c3 := s.Result.Cube3D
+	cur := maze.CellCoord3D(c3, s.player.PosCell)
+	if c3.BasePoly != nil {
+		if dir == maze.Dir3Up || dir == maze.Dir3Down {
+			dz := 1
+			if dir == maze.Dir3Down {
+				dz = -1
+			}
+			targetZ := cur.Z + dz
+			if targetZ < 0 || targetZ >= c3.Depth {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			nextCell := targetZ*c3.LayerCells + cur.X
+			open := false
+			for _, a := range s.polyGraph.Adj[s.player.PosCell] {
+				if a.Neighbor == nextCell && s.polyGraph.Edges[a.EdgeID].Open {
+					open = true
+					break
+				}
+			}
+			if !open {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+		}
+
+		var planarDir maze.Direction
+		switch dir {
+		case maze.Dir3North:
+			planarDir = maze.North
+		case maze.Dir3East:
+			planarDir = maze.East
+		case maze.Dir3South:
+			planarDir = maze.South
+		case maze.Dir3West:
+			planarDir = maze.West
+		}
+		nextCell, ok := s.resolvePrismPlanarDirectionLocked(s.player.PosCell, planarDir, func(nb int) bool {
+			return maze.CellCoord3D(c3, nb).Z == cur.Z
+		})
+		if !ok {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   true,
+				Direction: dir.String(),
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
+		return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+	}
+
+	dx, dy, dz := dir.Delta()
+	nx, ny, nz := cur.X+dx, cur.Y+dy, cur.Z+dz
+	if nx < 0 || nx >= c3.Width || ny < 0 || ny >= c3.Height || nz < 0 || nz >= c3.Depth {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   true,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
+	nextCell := maze.CellIndex3D(nx, ny, nz, c3.Width, c3.Height)
+	open := false
+	for _, a := range s.polyGraph.Adj[s.player.PosCell] {
+		if a.Neighbor == nextCell && s.polyGraph.Edges[a.EdgeID].Open {
+			open = true
+			break
+		}
+	}
+	if !open {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   true,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
+	return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+}
+
+// Move4D attempts to advance the player one cell in a 4D spacetime hypercube direction.
+func (s *Session) Move4D(dir maze.Direction4D) (MoveResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.player.Active {
+		return MoveResult{}, ErrPlayerInactive
+	}
+	if s.Result == nil || s.Result.Hyper4D == nil {
+		return MoveResult{}, errors.New("move4d only applies to hyper4d mazes")
+	}
+
+	if !s.player.Solved && !s.player.Defeated && !s.player.TimedOut && s.player.TimerStarted && !s.startedAt.IsZero() {
+		s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if s.checkTimeoutLocked() {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   false,
+				Direction: dir.String(),
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
+	}
+	if s.player.Solved || s.player.Defeated || s.player.TimedOut {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   false,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
+	s.player.LastEvent = ""
+	return s.move4DLocked(dir)
+}
+
+func (s *Session) move4DLocked(dir maze.Direction4D) (MoveResult, error) {
+	h4 := s.Result.Hyper4D
+	cur := maze.CellCoord4D(h4, s.player.PosCell)
+	if h4.BasePoly != nil {
+		switch dir {
+		case maze.Dir4Up, maze.Dir4Down:
+			dz := 1
+			if dir == maze.Dir4Down {
+				dz = -1
+			}
+			targetZ := cur.Z + dz
+			if targetZ < 0 || targetZ >= h4.Depth {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			nextCell := (cur.T*h4.Depth+targetZ)*h4.LayerCells + cur.X
+			open := false
+			for _, a := range s.polyGraph.Adj[s.player.PosCell] {
+				if a.Neighbor == nextCell && s.polyGraph.Edges[a.EdgeID].Open {
+					open = true
+					break
+				}
+			}
+			if !open {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+
+		case maze.Dir4Future, maze.Dir4Past:
+			dt := 1
+			if dir == maze.Dir4Past {
+				dt = -1
+			}
+			targetT := cur.T + dt
+			if targetT < 0 || targetT >= h4.SizeT {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			nextCell := (targetT*h4.Depth+cur.Z)*h4.LayerCells + cur.X
+			open := false
+			for _, a := range s.polyGraph.Adj[s.player.PosCell] {
+				if a.Neighbor == nextCell && s.polyGraph.Edges[a.EdgeID].Open {
+					open = true
+					break
+				}
+			}
+			if !open {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+		}
+
+		var planarDir maze.Direction
+		switch dir {
+		case maze.Dir4North:
+			planarDir = maze.North
+		case maze.Dir4East:
+			planarDir = maze.East
+		case maze.Dir4South:
+			planarDir = maze.South
+		case maze.Dir4West:
+			planarDir = maze.West
+		}
+		nextCell, ok := s.resolvePrismPlanarDirectionLocked(s.player.PosCell, planarDir, func(nb int) bool {
+			nc := maze.CellCoord4D(h4, nb)
+			return nc.Z == cur.Z && nc.T == cur.T
+		})
+		if !ok {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   true,
+				Direction: dir.String(),
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
+		return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
+	}
+
+	dx, dy, dz, dt := dir.Delta()
+	nx, ny, nz, nt := cur.X+dx, cur.Y+dy, cur.Z+dz, cur.T+dt
+	if nx < 0 || nx >= h4.Width || ny < 0 || ny >= h4.Height || nz < 0 || nz >= h4.Depth || nt < 0 || nt >= h4.SizeT {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   true,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
+	nextCell := maze.CellIndex4D(nx, ny, nz, nt, h4.Width, h4.Height, h4.Depth)
+	open := false
+	for _, a := range s.polyGraph.Adj[s.player.PosCell] {
+		if a.Neighbor == nextCell && s.polyGraph.Edges[a.EdgeID].Open {
+			open = true
+			break
+		}
+	}
+	if !open {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   true,
+			Direction: dir.String(),
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
+
 	return s.stepPlayerToPolyCellLocked(nextCell, dir.String())
 }
 
@@ -212,10 +643,18 @@ func (s *Session) MoveToCell(targetCell int) (MoveResult, error) {
 	if s.polyGraph == nil {
 		return MoveResult{}, fmt.Errorf("move-cell only applies to non-grid topologies")
 	}
-	if !s.player.Solved && !s.player.Defeated && !s.startedAt.IsZero() {
+	if !s.player.Solved && !s.player.Defeated && !s.player.TimedOut && s.player.TimerStarted && !s.startedAt.IsZero() {
 		s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if s.checkTimeoutLocked() {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   false,
+				Direction: "cell",
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
 	}
-	if s.player.Solved || s.player.Defeated {
+	if s.player.Solved || s.player.Defeated || s.player.TimedOut {
 		return MoveResult{
 			Moved:     false,
 			Blocked:   false,
@@ -255,6 +694,7 @@ func (s *Session) findLivingPolyEnemyLocked(cellID int) int {
 
 func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (MoveResult, error) {
 	if enemyIdx := s.findLivingPolyEnemyLocked(nextCell); enemyIdx != -1 {
+		s.startClockOnFirstMoveLocked()
 		s.player.Moves++
 		s.turnCount++
 		e := &s.player.Enemies[enemyIdx]
@@ -262,6 +702,9 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 
 		if !s.player.RPGEnabled {
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Caught by a %s! Press Respawn (R) to try again.", label)
 			return MoveResult{Moved: false, Combat: true, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 		}
@@ -274,6 +717,8 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 			e.Alert = false
 			s.player.EnemiesDefeated++
 			s.player.PosCell = nextCell
+			s.syncPos3DLocked()
+			s.syncPos4DLocked()
 			s.player.VisitedCells = append(s.player.VisitedCells, nextCell)
 
 			s.player.XP += e.XPReward
@@ -294,14 +739,20 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 			}
 
 			if nextCell == s.player.GoalCell {
-				s.player.Solved = true
-				if !s.startedAt.IsZero() {
-					s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+				if rem := s.remainingWaystonesLocked(); rem > 0 {
+					s.player.LastEvent += fmt.Sprintf(" Goal sealed — collect %d remaining Waystone(s) first.", rem)
+				} else {
+					s.player.Solved = true
+					if !s.startedAt.IsZero() {
+						s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+					}
+					s.buildSummaryLocked()
 				}
 			} else {
 				s.stepPolyEnemiesLocked(enemyID)
 				s.maybeSpawnPolyPotionLocked()
 			}
+			s.recomputeFogLocked()
 			return MoveResult{Moved: true, Combat: true, LeveledUp: leveledUp, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 		}
 
@@ -309,6 +760,9 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 		if s.player.HP <= 0 {
 			s.player.HP = 0
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Defeated by %s! Press Respawn (R) to try again.", label)
 		} else {
 			s.player.LastEvent = fmt.Sprintf("Hit %s for %d dmg (%d/%d HP left); took %d dmg.", label, s.player.Attack, e.HP, e.MaxHP, e.Attack)
@@ -317,22 +771,48 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 		return MoveResult{Moved: false, Combat: true, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 	}
 
+	s.startClockOnFirstMoveLocked()
+	s.pushHistoryLocked()
+	if s.isVisitedPolyLocked(nextCell) {
+		s.backtracks++
+	}
 	s.player.PosCell = nextCell
+	s.syncPos3DLocked()
+	s.syncPos4DLocked()
 	s.player.Moves++
 	s.turnCount++
 	s.player.VisitedCells = append(s.player.VisitedCells, nextCell)
 
 	healed := s.tryCollectPolyPotionLocked(nextCell)
 
+	for i := range s.player.Waystones {
+		if !s.player.Waystones[i].Collected && s.player.Waystones[i].Cell == nextCell {
+			s.player.Waystones[i].Collected = true
+			rem := s.remainingWaystonesLocked()
+			if rem == 0 {
+				s.player.LastEvent = "All Waystones gathered! The Goal is now unlocked."
+			} else {
+				s.player.LastEvent = fmt.Sprintf("Waystone gathered! %d remaining.", rem)
+			}
+		}
+	}
+
 	if nextCell == s.player.GoalCell {
-		s.player.Solved = true
-		if !s.startedAt.IsZero() {
-			s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if rem := s.remainingWaystonesLocked(); rem > 0 {
+			s.player.LastEvent = fmt.Sprintf("Goal sealed — collect %d remaining Waystone(s) first.", rem)
+		} else {
+			s.player.Solved = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
+			s.buildSummaryLocked()
 		}
 	} else if s.player.EnemiesEnabled {
 		s.stepPolyEnemiesLocked(0)
 		s.maybeSpawnPolyPotionLocked()
 	}
+
+	s.recomputeFogLocked()
 
 	return MoveResult{Moved: true, Healed: healed, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 }
@@ -458,6 +938,9 @@ func (s *Session) stepPolyEnemiesLocked(skipEnemyID int) {
 				if s.player.HP <= 0 {
 					s.player.HP = 0
 					s.player.Defeated = true
+					if !s.startedAt.IsZero() {
+						s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+					}
 					s.player.LastEvent = fmt.Sprintf("Defeated by a %s! Press Respawn (R).", e.Kind.displayName())
 					return
 				}
@@ -474,6 +957,9 @@ func (s *Session) stepPolyEnemiesLocked(skipEnemyID int) {
 			e.Cell = next
 			occupied[next] = true
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Caught by a %s! Press Respawn (R).", e.Kind.displayName())
 			return
 		}

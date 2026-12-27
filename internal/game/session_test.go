@@ -176,6 +176,89 @@ func TestEnemyCatchWithoutRPG(t *testing.T) {
 	if !mv.Combat || mv.Moved || !mv.Player.Defeated {
 		t.Fatalf("expected instant defeat bumping enemy in dodge-only mode, got %+v", mv)
 	}
+	if mv.Player.ElapsedMs < 0 {
+		t.Fatalf("expected finalized ElapsedMs >= 0 on bump defeat, got %d", mv.Player.ElapsedMs)
+	}
+}
+
+func TestDefeatFinalizesElapsedMsOnEnemyHit(t *testing.T) {
+	res, err := maze.Generate("binary_tree", 8, 6, 777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := NewSession("enemy-hit-defeat", res)
+	sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true})
+
+	// Binary tree has an open east passage from (0,0) -> (1,0) -> (2,0).
+	c1, _ := sess.playGrid.Neighbor(res.Start, maze.East)
+	c2, _ := sess.playGrid.Neighbor(c1, maze.East)
+
+	// Move player to (1,0) and place a Stalker at (2,0) on turnCount=1 so it moves on turn 2.
+	sess.mu.Lock()
+	sess.player.Pos = c1
+	sess.player.HP = 1
+	sess.player.Enemies = []Enemy{newEnemy(1, EnemyStalker, c2)}
+	sess.turnCount = 1
+	sess.mu.Unlock()
+
+	// Step back west or call stepEnemiesLocked directly to verify enemy-hits-player defeat finalizes ElapsedMs.
+	sess.mu.Lock()
+	sess.player.Pos = c1
+	sess.player.Enemies[0].Pos = c2
+	sess.player.Enemies[0].Alert = true
+	// Next turn (2): Stalker moves (2%4 != 0) from c2 to c1 and hits player for 3 dmg (1 -> 0 HP).
+	sess.turnCount = 2
+	sess.stepEnemiesLocked(0)
+	defeated := sess.player.Defeated
+	elapsed := sess.player.ElapsedMs
+	sess.mu.Unlock()
+
+	if !defeated {
+		t.Fatal("expected player to be defeated when alerted Stalker hits 1-HP player")
+	}
+	if elapsed < 0 {
+		t.Fatalf("expected finalized ElapsedMs >= 0 on enemy-hits-player defeat, got %d", elapsed)
+	}
+}
+
+func TestLargeSquareGrid65x50(t *testing.T) {
+	res, err := maze.Generate("dfs", 65, 50, 2026)
+	if err != nil {
+		t.Fatalf("expected 65x50 square maze generation to succeed, got %v", err)
+	}
+	if res.Width != 65 || res.Height != 50 {
+		t.Fatalf("expected 65x50 dimensions, got %dx%d", res.Width, res.Height)
+	}
+	sess, err := NewSession("large-65x50", res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true, WideCorridors: false})
+	if !p.Active || p.PlayWidth != 65 || p.PlayHeight != 50 {
+		t.Fatalf("unexpected large session spawn state: active=%v %dx%d", p.Active, p.PlayWidth, p.PlayHeight)
+	}
+	if len(p.Enemies) != 20 {
+		t.Fatalf("expected capped 20 enemies on 65x50 grid, got %d", len(p.Enemies))
+	}
+	if len(res.OptimalPath) >= 2 {
+		a, b := res.OptimalPath[0], res.OptimalPath[1]
+		var dir maze.Direction
+		switch {
+		case b.X == a.X+1:
+			dir = maze.East
+		case b.Y == a.Y+1:
+			dir = maze.South
+		default:
+			dir = maze.East
+		}
+		mv, err := sess.Move(dir)
+		if err != nil {
+			t.Fatalf("move on 65x50 grid failed: %v", err)
+		}
+		if !mv.Moved && !mv.Combat {
+			t.Fatalf("expected valid first move on 65x50 optimal path, got %+v", mv)
+		}
+	}
 }
 
 func TestEnemyRPGCombatAndLevelUp(t *testing.T) {
@@ -450,8 +533,8 @@ func TestHealthPotionsSpawnPickupAndSmartFullHP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mvFull.Healed || mvFull.Player.Potions[0].Collected || mvFull.Player.HP != basePlayerHP {
-		t.Fatalf("expected full-HP player to leave potion untouched, got %+v", mvFull)
+	if mvFull.Healed || mvFull.Player.Potions[0].Collected || mvFull.Player.HP != basePlayerHP || mvFull.Player.PotionsCollected != 0 {
+		t.Fatalf("expected full-HP player to leave potion untouched with PotionsCollected=0, got %+v", mvFull)
 	}
 
 	// Step back west, take 6 damage (10 -> 4 HP), then step east onto potion (+4 -> 8 HP).
@@ -466,8 +549,8 @@ func TestHealthPotionsSpawnPickupAndSmartFullHP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mvHeal.Healed || !mvHeal.Player.Potions[0].Collected || mvHeal.Player.HP != 8 {
-		t.Fatalf("expected damaged player to heal 4->8 HP and consume potion, got %+v", mvHeal)
+	if !mvHeal.Healed || !mvHeal.Player.Potions[0].Collected || mvHeal.Player.HP != 8 || mvHeal.Player.PotionsCollected != 1 {
+		t.Fatalf("expected damaged player to heal 4->8 HP, consume potion, and increment PotionsCollected=1, got %+v", mvHeal)
 	}
 
 	// Periodic spawn check: after potionSpawnInterval turns with living enemies,
@@ -481,5 +564,589 @@ func TestHealthPotionsSpawnPickupAndSmartFullHP(t *testing.T) {
 	sess.mu.Unlock()
 	if after != before+1 {
 		t.Fatalf("expected periodic potion spawn at turn %d: before=%d after=%d", potionSpawnInterval, before, after)
+	}
+}
+
+func TestCube3DNavigationCombatAndPotions(t *testing.T) {
+	res, err := maze.GenerateWithOptions(maze.TopologyCube3D, "dfs", 5, 5, 4242, &maze.GenerateOptions{Depth: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Cube3D == nil || res.Poly != nil {
+		t.Fatalf("expected Cube3D != nil and Poly == nil for cube3d maze")
+	}
+
+	sess, err := NewSession("cube3d-test", res)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-spawn checks.
+	initP := sess.Player()
+	if initP.Topology != maze.TopologyCube3D || initP.Pos3D == nil || initP.Start3D == nil || initP.Goal3D == nil {
+		t.Fatalf("expected 3D coordinates initialized on NewSession, got %+v", initP)
+	}
+	if initP.PlayWidth != 5 || initP.PlayHeight != 5 || initP.PlayDepth != 5 {
+		t.Fatalf("expected PlayWidth/Height/Depth 5/5/5, got %d/%d/%d", initP.PlayWidth, initP.PlayHeight, initP.PlayDepth)
+	}
+	if _, err := sess.Move3D(maze.Dir3Up); !errors.Is(err, ErrPlayerInactive) {
+		t.Fatalf("expected ErrPlayerInactive before spawn, got %v", err)
+	}
+
+	// Snapshot immutability check: mutating returned Pos3D must not affect session.
+	initP.Pos3D.X = 999
+	if sess.Player().Pos3D.X == 999 {
+		t.Fatal("mutating snapshot Pos3D mutated internal session state")
+	}
+
+	// Spawn with RPG + enemies enabled (no wide corridors).
+	p := sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true, WideCorridors: true})
+	if !p.Active || !p.EnemiesEnabled || !p.RPGEnabled || p.WideCorridors || p.PlayScale != 1 {
+		t.Fatalf("unexpected cube3d spawn flags: %+v", p)
+	}
+	if len(p.Enemies) < 3 {
+		t.Fatalf("expected >= 3 enemies on 5x5x5 cube3d, got %d", len(p.Enemies))
+	}
+	if len(p.Potions) < 2 {
+		t.Fatalf("expected >= 2 potions on 5x5x5 cube3d RPG, got %d", len(p.Potions))
+	}
+
+	// Outer boundary walls from (0,0,0) must be blocked (North, West, Down).
+	for _, dir := range []maze.Direction3D{maze.Dir3North, maze.Dir3West, maze.Dir3Down} {
+		mv, err := sess.Move3D(dir)
+		if err != nil {
+			t.Fatalf("Move3D(%s) returned error: %v", dir, err)
+		}
+		if mv.Moved || !mv.Blocked {
+			t.Fatalf("expected blocked outer wall move %s from (0,0,0), got %+v", dir, mv)
+		}
+	}
+
+	// Move(maze.North) must route through move3DLocked and also block.
+	mv2d, err := sess.Move(maze.North)
+	if err != nil {
+		t.Fatalf("Move(North) on cube3d returned error: %v", err)
+	}
+	if mv2d.Moved || !mv2d.Blocked {
+		t.Fatalf("expected Move(North) blocked at outer wall, got %+v", mv2d)
+	}
+
+	// Despawn cleanly resets 3D metadata without nil dereferencing res.Poly.
+	despawned := sess.Despawn()
+	if despawned.Active || despawned.Pos3D == nil || despawned.PosCell != res.Cube3D.StartCell || len(despawned.VisitedCells) != 0 {
+		t.Fatalf("unexpected despawned cube3d state: %+v", despawned)
+	}
+
+	// Spawn cleanly (no enemies) for deterministic full Start -> Goal traversal via Move3D.
+	p = sess.SpawnWithOptions(SpawnOptions{Enemies: false, RPG: false})
+	opt := res.Cube3D.OptimalCells
+	if len(opt) < 2 {
+		t.Fatalf("expected non-trivial cube3d optimal path, got len=%d", len(opt))
+	}
+
+	sawVertical := false
+	w, h := res.Cube3D.Width, res.Cube3D.Height
+	for i := 0; i < len(opt)-1; i++ {
+		a := maze.CoordFromCell3D(opt[i], w, h)
+		b := maze.CoordFromCell3D(opt[i+1], w, h)
+		var dir maze.Direction3D
+		switch {
+		case b.X == a.X+1:
+			dir = maze.Dir3East
+		case b.X == a.X-1:
+			dir = maze.Dir3West
+		case b.Y == a.Y+1:
+			dir = maze.Dir3South
+		case b.Y == a.Y-1:
+			dir = maze.Dir3North
+		case b.Z == a.Z+1:
+			dir = maze.Dir3Up
+			sawVertical = true
+		case b.Z == a.Z-1:
+			dir = maze.Dir3Down
+			sawVertical = true
+		default:
+			t.Fatalf("non-adjacent step in optimal path: %+v -> %+v", a, b)
+		}
+		mv, err := sess.Move3D(dir)
+		if err != nil {
+			t.Fatalf("Move3D(%s) at step %d failed: %v", dir, i, err)
+		}
+		if !mv.Moved || mv.Blocked {
+			t.Fatalf("Move3D(%s) at step %d was unexpectedly blocked: %+v", dir, i, mv)
+		}
+		if mv.Player.Pos3D == nil || *mv.Player.Pos3D != b {
+			t.Fatalf("expected Pos3D %+v after step %d, got %+v", b, i, mv.Player.Pos3D)
+		}
+	}
+	if !sawVertical {
+		t.Fatal("expected 5x5x5 cube3d optimal path to include at least one up/down move")
+	}
+
+	final := sess.Player()
+	if !final.Solved || final.PosCell != res.Cube3D.GoalCell || final.Moves != len(opt)-1 {
+		t.Fatalf("expected solved cube3d at goal %d in %d moves, got %+v", res.Cube3D.GoalCell, len(opt)-1, final)
+	}
+
+	// MoveToCell updates Pos3D cleanly.
+	sess.Spawn()
+	mvCell, err := sess.MoveToCell(opt[1])
+	if err != nil {
+		t.Fatalf("MoveToCell on cube3d failed: %v", err)
+	}
+	wantPos3 := maze.CoordFromCell3D(opt[1], w, h)
+	if !mvCell.Moved || mvCell.Player.Pos3D == nil || *mvCell.Player.Pos3D != wantPos3 {
+		t.Fatalf("expected MoveToCell to move to %+v, got %+v", wantPos3, mvCell)
+	}
+	// Move(maze.East/South/etc.) on step 0 routes through Move3D properly.
+	sess.Spawn()
+	a0 := maze.CoordFromCell3D(opt[0], w, h)
+	b0 := maze.CoordFromCell3D(opt[1], w, h)
+	var cardinal maze.Direction
+	switch {
+	case b0.X == a0.X+1:
+		cardinal = maze.East
+	case b0.Y == a0.Y+1:
+		cardinal = maze.South
+	}
+	if cardinal != 0 {
+		mvCard, err := sess.Move(cardinal)
+		if err != nil {
+			t.Fatalf("Move(%s) failed: %v", cardinal, err)
+		}
+		if !mvCard.Moved || mvCard.Player.PosCell != opt[1] || mvCard.Player.Pos3D == nil || *mvCard.Player.Pos3D != b0 {
+			t.Fatalf("expected Move(%s) to step to %+v, got %+v", cardinal, b0, mvCard)
+		}
+	}
+
+	// Verify Move3D rejects non-cube3d sessions.
+	sqRes, err := maze.Generate("dfs", 5, 5, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqSess, _ := NewSession("sq", sqRes)
+	sqSess.Spawn()
+	if _, err := sqSess.Move3D(maze.Dir3Up); err == nil {
+		t.Fatal("expected error calling Move3D on square session")
+	}
+}
+
+func TestHyper4DNavigationCombatAndPotions(t *testing.T) {
+	res, err := maze.GenerateWithOptions(maze.TopologyHyper4D, "dfs", 4, 4, 8484, &maze.GenerateOptions{Depth: 4, SizeT: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Hyper4D == nil || res.Poly != nil || res.Cube3D != nil {
+		t.Fatalf("expected Hyper4D != nil and Poly/Cube3D == nil for hyper4d maze")
+	}
+
+	sess, err := NewSession("hyper4d-test", res)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-spawn checks.
+	initP := sess.Player()
+	if initP.Topology != maze.TopologyHyper4D || initP.Pos4D == nil || initP.Start4D == nil || initP.Goal4D == nil {
+		t.Fatalf("expected 4D coordinates initialized on NewSession, got %+v", initP)
+	}
+	if initP.PlayWidth != 4 || initP.PlayHeight != 4 || initP.PlayDepth != 4 || initP.PlaySizeT != 4 {
+		t.Fatalf("expected PlayWidth/Height/Depth/SizeT 4/4/4/4, got %d/%d/%d/%d", initP.PlayWidth, initP.PlayHeight, initP.PlayDepth, initP.PlaySizeT)
+	}
+	if _, err := sess.Move4D(maze.Dir4Future); !errors.Is(err, ErrPlayerInactive) {
+		t.Fatalf("expected ErrPlayerInactive before spawn, got %v", err)
+	}
+
+	// Snapshot immutability check: mutating returned Pos4D must not affect session.
+	initP.Pos4D.X = 999
+	initP.Pos4D.T = 999
+	if sess.Player().Pos4D.X == 999 || sess.Player().Pos4D.T == 999 {
+		t.Fatal("mutating snapshot Pos4D mutated internal session state")
+	}
+
+	// Spawn with RPG + enemies enabled (no wide corridors).
+	p := sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true, WideCorridors: true})
+	if !p.Active || !p.EnemiesEnabled || !p.RPGEnabled || p.WideCorridors || p.PlayScale != 1 {
+		t.Fatalf("unexpected hyper4d spawn flags: %+v", p)
+	}
+	if len(p.Enemies) < 3 {
+		t.Fatalf("expected >= 3 enemies on 4x4x4x4 hyper4d, got %d", len(p.Enemies))
+	}
+	if len(p.Potions) < 2 {
+		t.Fatalf("expected >= 2 potions on 4x4x4x4 hyper4d RPG, got %d", len(p.Potions))
+	}
+
+	// Outer boundary walls from (0,0,0,0) must be blocked (North, West, Down, Past).
+	for _, dir := range []maze.Direction4D{maze.Dir4North, maze.Dir4West, maze.Dir4Down, maze.Dir4Past} {
+		mv, err := sess.Move4D(dir)
+		if err != nil {
+			t.Fatalf("Move4D(%s) returned error: %v", dir, err)
+		}
+		if mv.Moved || !mv.Blocked {
+			t.Fatalf("expected blocked outer wall move %s from (0,0,0,0), got %+v", dir, mv)
+		}
+	}
+
+	// Move(maze.North) must route through move4DLocked and also block.
+	mv2d, err := sess.Move(maze.North)
+	if err != nil {
+		t.Fatalf("Move(North) on hyper4d returned error: %v", err)
+	}
+	if mv2d.Moved || !mv2d.Blocked {
+		t.Fatalf("expected Move(North) blocked at outer wall, got %+v", mv2d)
+	}
+
+	// Despawn cleanly resets 4D metadata without nil dereferencing res.Poly or res.Cube3D.
+	despawned := sess.Despawn()
+	if despawned.Active || despawned.Pos4D == nil || despawned.PosCell != res.Hyper4D.StartCell || len(despawned.VisitedCells) != 0 {
+		t.Fatalf("unexpected despawned hyper4d state: %+v", despawned)
+	}
+
+	// Spawn cleanly (no enemies) for deterministic full Start -> Goal traversal via Move4D.
+	p = sess.SpawnWithOptions(SpawnOptions{Enemies: false, RPG: false})
+	opt := res.Hyper4D.OptimalCells
+	if len(opt) < 2 {
+		t.Fatalf("expected non-trivial hyper4d optimal path, got len=%d", len(opt))
+	}
+
+	sawTemporal := false
+	w, h, d := res.Hyper4D.Width, res.Hyper4D.Height, res.Hyper4D.Depth
+	for i := 0; i < len(opt)-1; i++ {
+		a := maze.CoordFromCell4D(opt[i], w, h, d)
+		b := maze.CoordFromCell4D(opt[i+1], w, h, d)
+		var dir maze.Direction4D
+		switch {
+		case b.X == a.X+1:
+			dir = maze.Dir4East
+		case b.X == a.X-1:
+			dir = maze.Dir4West
+		case b.Y == a.Y+1:
+			dir = maze.Dir4South
+		case b.Y == a.Y-1:
+			dir = maze.Dir4North
+		case b.Z == a.Z+1:
+			dir = maze.Dir4Up
+		case b.Z == a.Z-1:
+			dir = maze.Dir4Down
+		case b.T == a.T+1:
+			dir = maze.Dir4Future
+			sawTemporal = true
+		case b.T == a.T-1:
+			dir = maze.Dir4Past
+			sawTemporal = true
+		default:
+			t.Fatalf("non-adjacent step in optimal path: %+v -> %+v", a, b)
+		}
+		mv, err := sess.Move4D(dir)
+		if err != nil {
+			t.Fatalf("Move4D(%s) at step %d failed: %v", dir, i, err)
+		}
+		if !mv.Moved || mv.Blocked {
+			t.Fatalf("Move4D(%s) at step %d was unexpectedly blocked: %+v", dir, i, mv)
+		}
+		if mv.Player.Pos4D == nil || *mv.Player.Pos4D != b {
+			t.Fatalf("expected Pos4D %+v after step %d, got %+v", b, i, mv.Player.Pos4D)
+		}
+	}
+	if !sawTemporal {
+		t.Fatal("expected 4x4x4x4 hyper4d optimal path to include at least one future/past move")
+	}
+
+	final := sess.Player()
+	if !final.Solved || final.PosCell != res.Hyper4D.GoalCell || final.Moves != len(opt)-1 {
+		t.Fatalf("expected solved hyper4d at goal %d in %d moves, got %+v", res.Hyper4D.GoalCell, len(opt)-1, final)
+	}
+
+	// MoveToCell updates Pos4D cleanly.
+	sess.Spawn()
+	mvCell, err := sess.MoveToCell(opt[1])
+	if err != nil {
+		t.Fatalf("MoveToCell on hyper4d failed: %v", err)
+	}
+	wantPos4 := maze.CoordFromCell4D(opt[1], w, h, d)
+	if !mvCell.Moved || mvCell.Player.Pos4D == nil || *mvCell.Player.Pos4D != wantPos4 {
+		t.Fatalf("expected MoveToCell to move to %+v, got %+v", wantPos4, mvCell)
+	}
+
+	// Move(cardinal) routes through move4DLocked properly.
+	sess.Spawn()
+	a0 := maze.CoordFromCell4D(opt[0], w, h, d)
+	b0 := maze.CoordFromCell4D(opt[1], w, h, d)
+	var cardinal maze.Direction
+	switch {
+	case b0.X == a0.X+1:
+		cardinal = maze.East
+	case b0.Y == a0.Y+1:
+		cardinal = maze.South
+	}
+	if cardinal != 0 {
+		mvCard, err := sess.Move(cardinal)
+		if err != nil {
+			t.Fatalf("Move(%s) failed: %v", cardinal, err)
+		}
+		if !mvCard.Moved || mvCard.Player.PosCell != opt[1] || mvCard.Player.Pos4D == nil || *mvCard.Player.Pos4D != b0 {
+			t.Fatalf("expected Move(%s) to step to %+v, got %+v", cardinal, b0, mvCard)
+		}
+	}
+
+	// Verify Move4D rejects non-hyper4d sessions (square and cube3d).
+	sqRes, err := maze.Generate("dfs", 5, 5, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqSess, _ := NewSession("sq-4d", sqRes)
+	sqSess.Spawn()
+	if _, err := sqSess.Move4D(maze.Dir4Future); err == nil {
+		t.Fatal("expected error calling Move4D on square session")
+	}
+	c3Res, err := maze.GenerateWithOptions(maze.TopologyCube3D, "dfs", 3, 3, 2, &maze.GenerateOptions{Depth: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c3Sess, _ := NewSession("c3-4d", c3Res)
+	c3Sess.Spawn()
+	if _, err := c3Sess.Move4D(maze.Dir4Future); err == nil {
+		t.Fatal("expected error calling Move4D on cube3d session")
+	}
+}
+
+func TestPrism3DSessions(t *testing.T) {
+	cases := []struct {
+		topo   string
+		width  int
+		height int
+		depth  int
+		seed   uint64
+	}{
+		{maze.TopologyHex3D, 4, 4, 4, 5101},
+		{maze.TopologyPentagon3D, 3, 3, 3, 5102},
+		{maze.TopologyTriangle3D, 4, 3, 3, 5103},
+		{maze.TopologyPolar3D, 3, 3, 3, 5104},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.topo, func(t *testing.T) {
+			res, err := maze.GenerateWithOptions(tc.topo, "dfs", tc.width, tc.height, tc.seed, &maze.GenerateOptions{Depth: tc.depth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Cube3D == nil || res.Cube3D.BasePoly == nil || len(res.Cube3D.BasePoly.Cells) == 0 || res.Cube3D.LayerCells <= 0 || len(res.Cube3D.PrismEdges) == 0 {
+				t.Fatalf("expected BasePoly prism Cube3DData for %s", tc.topo)
+			}
+
+			sess, err := NewSession("prism3d-"+tc.topo, res)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			initP := sess.Player()
+			if initP.Topology != tc.topo || initP.Pos3D == nil || initP.Start3D == nil || initP.Goal3D == nil {
+				t.Fatalf("expected Pos3D/Start3D/Goal3D initialized on %s, got %+v", tc.topo, initP)
+			}
+			wantStart := maze.CellCoord3D(res.Cube3D, res.Cube3D.StartCell)
+			if *initP.Start3D != wantStart {
+				t.Fatalf("expected Start3D %+v, got %+v", wantStart, *initP.Start3D)
+			}
+			if _, err := sess.Move3D(maze.Dir3Up); !errors.Is(err, ErrPlayerInactive) {
+				t.Fatalf("expected ErrPlayerInactive before spawn, got %v", err)
+			}
+
+			// Spawn with enemies & RPG enabled.
+			p := sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true, WideCorridors: true})
+			if !p.Active || !p.EnemiesEnabled || !p.RPGEnabled || p.WideCorridors || p.PlayScale != 1 {
+				t.Fatalf("unexpected spawn flags for %s: %+v", tc.topo, p)
+			}
+			if len(p.Enemies) < 3 {
+				t.Fatalf("expected >= 3 enemies on %s, got %d", tc.topo, len(p.Enemies))
+			}
+			if len(p.Potions) < 2 {
+				t.Fatalf("expected >= 2 potions on %s RPG, got %d", tc.topo, len(p.Potions))
+			}
+
+			// Despawn resets cleanly.
+			dp := sess.Despawn()
+			if dp.Active || dp.Pos3D == nil || *dp.Pos3D != wantStart || len(dp.VisitedCells) != 0 {
+				t.Fatalf("unexpected despawned state on %s: %+v", tc.topo, dp)
+			}
+
+			// Clean spawn for deterministic full traversal along OptimalCells.
+			sess.SpawnWithOptions(SpawnOptions{Enemies: false, RPG: false})
+			opt := res.Cube3D.OptimalCells
+			if len(opt) < 2 {
+				t.Fatalf("expected non-trivial optimal path on %s", tc.topo)
+			}
+
+			for i := 0; i < len(opt)-1; i++ {
+				b := maze.CellCoord3D(res.Cube3D, opt[i+1])
+				mv, err := sess.MoveToCell(opt[i+1])
+				if err != nil {
+					t.Fatalf("step %d failed on %s: %v", i, tc.topo, err)
+				}
+				if !mv.Moved || mv.Blocked {
+					t.Fatalf("step %d (%d->%d) unexpectedly blocked on %s: %+v", i, opt[i], opt[i+1], tc.topo, mv)
+				}
+				if mv.Player.PosCell != opt[i+1] || mv.Player.Pos3D == nil || *mv.Player.Pos3D != b {
+					t.Fatalf("step %d expected PosCell=%d Pos3D=%+v, got PosCell=%d Pos3D=%+v", i, opt[i+1], b, mv.Player.PosCell, mv.Player.Pos3D)
+				}
+			}
+
+			final := sess.Player()
+			if !final.Solved || final.PosCell != res.Cube3D.GoalCell || final.Moves != len(opt)-1 {
+				t.Fatalf("expected solved %s at goal %d in %d moves, got %+v", tc.topo, res.Cube3D.GoalCell, len(opt)-1, final)
+			}
+
+			// Verify Move3D matches exact vertical moves and planar dot-product dispatch without error.
+			sess.Spawn()
+			for i := 0; i < len(opt)-1; i++ {
+				a := maze.CellCoord3D(res.Cube3D, opt[i])
+				b := maze.CellCoord3D(res.Cube3D, opt[i+1])
+				if b.Z != a.Z {
+					dir := maze.Dir3Up
+					if b.Z < a.Z {
+						dir = maze.Dir3Down
+					}
+					mv, err := sess.Move3D(dir)
+					if err != nil || !mv.Moved || mv.Player.PosCell != opt[i+1] {
+						t.Fatalf("Move3D(%s) step %d failed: mv=%+v err=%v", dir, i, mv, err)
+					}
+				} else {
+					if _, err := sess.MoveToCell(opt[i+1]); err != nil {
+						t.Fatalf("MoveToCell step %d failed: %v", i, err)
+					}
+				}
+			}
+			sess.Spawn()
+			for _, dir := range []maze.Direction3D{maze.Dir3North, maze.Dir3East, maze.Dir3South, maze.Dir3West, maze.Dir3Up, maze.Dir3Down} {
+				if _, err := sess.Move3D(dir); err != nil {
+					t.Fatalf("Move3D(%s) on %s returned error: %v", dir, tc.topo, err)
+				}
+			}
+		})
+	}
+}
+
+func TestHyperprism4DSessions(t *testing.T) {
+	cases := []struct {
+		topo   string
+		width  int
+		height int
+		depth  int
+		sizeT  int
+		seed   uint64
+	}{
+		{maze.TopologyHex4D, 3, 3, 3, 3, 6101},
+		{maze.TopologyPentagon4D, 2, 2, 2, 2, 6102},
+		{maze.TopologyTriangle4D, 3, 3, 3, 3, 6103},
+		{maze.TopologyPolar4D, 3, 3, 3, 3, 6104},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.topo, func(t *testing.T) {
+			res, err := maze.GenerateWithOptions(tc.topo, "dfs", tc.width, tc.height, tc.seed, &maze.GenerateOptions{Depth: tc.depth, SizeT: tc.sizeT})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Hyper4D == nil || res.Hyper4D.BasePoly == nil || len(res.Hyper4D.BasePoly.Cells) == 0 || res.Hyper4D.LayerCells <= 0 || len(res.Hyper4D.PrismEdges) == 0 {
+				t.Fatalf("expected BasePoly hyperprism Hyper4DData for %s", tc.topo)
+			}
+
+			sess, err := NewSession("hyperprism4d-"+tc.topo, res)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			initP := sess.Player()
+			if initP.Topology != tc.topo || initP.Pos4D == nil || initP.Start4D == nil || initP.Goal4D == nil {
+				t.Fatalf("expected Pos4D/Start4D/Goal4D initialized on %s, got %+v", tc.topo, initP)
+			}
+			wantStart := maze.CellCoord4D(res.Hyper4D, res.Hyper4D.StartCell)
+			if *initP.Start4D != wantStart {
+				t.Fatalf("expected Start4D %+v, got %+v", wantStart, *initP.Start4D)
+			}
+			if _, err := sess.Move4D(maze.Dir4Future); !errors.Is(err, ErrPlayerInactive) {
+				t.Fatalf("expected ErrPlayerInactive before spawn, got %v", err)
+			}
+
+			// Spawn with enemies & RPG enabled.
+			p := sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true, WideCorridors: true})
+			if !p.Active || !p.EnemiesEnabled || !p.RPGEnabled || p.WideCorridors || p.PlayScale != 1 {
+				t.Fatalf("unexpected spawn flags for %s: %+v", tc.topo, p)
+			}
+			if len(p.Enemies) < 3 {
+				t.Fatalf("expected >= 3 enemies on %s, got %d", tc.topo, len(p.Enemies))
+			}
+			if len(p.Potions) < 2 {
+				t.Fatalf("expected >= 2 potions on %s RPG, got %d", tc.topo, len(p.Potions))
+			}
+
+			// Despawn resets cleanly.
+			dp := sess.Despawn()
+			if dp.Active || dp.Pos4D == nil || *dp.Pos4D != wantStart || len(dp.VisitedCells) != 0 {
+				t.Fatalf("unexpected despawned state on %s: %+v", tc.topo, dp)
+			}
+
+			// Clean spawn for deterministic full traversal along OptimalCells.
+			sess.SpawnWithOptions(SpawnOptions{Enemies: false, RPG: false})
+			opt := res.Hyper4D.OptimalCells
+			if len(opt) < 2 {
+				t.Fatalf("expected non-trivial optimal path on %s", tc.topo)
+			}
+
+			for i := 0; i < len(opt)-1; i++ {
+				b := maze.CellCoord4D(res.Hyper4D, opt[i+1])
+				mv, err := sess.MoveToCell(opt[i+1])
+				if err != nil {
+					t.Fatalf("step %d failed on %s: %v", i, tc.topo, err)
+				}
+				if !mv.Moved || mv.Blocked {
+					t.Fatalf("step %d (%d->%d) unexpectedly blocked on %s: %+v", i, opt[i], opt[i+1], tc.topo, mv)
+				}
+				if mv.Player.PosCell != opt[i+1] || mv.Player.Pos4D == nil || *mv.Player.Pos4D != b {
+					t.Fatalf("step %d expected PosCell=%d Pos4D=%+v, got PosCell=%d Pos4D=%+v", i, opt[i+1], b, mv.Player.PosCell, mv.Player.Pos4D)
+				}
+			}
+
+			final := sess.Player()
+			if !final.Solved || final.PosCell != res.Hyper4D.GoalCell || final.Moves != len(opt)-1 {
+				t.Fatalf("expected solved %s at goal %d in %d moves, got %+v", tc.topo, res.Hyper4D.GoalCell, len(opt)-1, final)
+			}
+
+			// Verify Move4D matches exact vertical/temporal moves and planar dispatch without error.
+			sess.Spawn()
+			for i := 0; i < len(opt)-1; i++ {
+				a := maze.CellCoord4D(res.Hyper4D, opt[i])
+				b := maze.CellCoord4D(res.Hyper4D, opt[i+1])
+				switch {
+				case b.Z != a.Z:
+					dir := maze.Dir4Up
+					if b.Z < a.Z {
+						dir = maze.Dir4Down
+					}
+					mv, err := sess.Move4D(dir)
+					if err != nil || !mv.Moved || mv.Player.PosCell != opt[i+1] {
+						t.Fatalf("Move4D(%s) step %d failed: mv=%+v err=%v", dir, i, mv, err)
+					}
+				case b.T != a.T:
+					dir := maze.Dir4Future
+					if b.T < a.T {
+						dir = maze.Dir4Past
+					}
+					mv, err := sess.Move4D(dir)
+					if err != nil || !mv.Moved || mv.Player.PosCell != opt[i+1] {
+						t.Fatalf("Move4D(%s) step %d failed: mv=%+v err=%v", dir, i, mv, err)
+					}
+				default:
+					if _, err := sess.MoveToCell(opt[i+1]); err != nil {
+						t.Fatalf("MoveToCell step %d failed: %v", i, err)
+					}
+				}
+			}
+			sess.Spawn()
+			for _, dir := range []maze.Direction4D{maze.Dir4North, maze.Dir4East, maze.Dir4South, maze.Dir4West, maze.Dir4Up, maze.Dir4Down, maze.Dir4Future, maze.Dir4Past} {
+				if _, err := sess.Move4D(dir); err != nil {
+					t.Fatalf("Move4D(%s) on %s returned error: %v", dir, tc.topo, err)
+				}
+			}
+		})
 	}
 }

@@ -8,8 +8,8 @@ import (
 
 func TestAllAlgorithmsPerfectMazeInvariants(t *testing.T) {
 	algos := ListAlgorithms()
-	if len(algos) != 19 {
-		t.Fatalf("expected 19 registered algorithms, got %d", len(algos))
+	if len(algos) != 20 {
+		t.Fatalf("expected 20 registered algorithms, got %d", len(algos))
 	}
 
 	sizes := []struct {

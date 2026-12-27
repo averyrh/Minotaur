@@ -107,6 +107,18 @@ func generatePolyNoiseMST(g *PolyGraph, rng *rand.Rand) []Step {
 	n := len(g.Cells)
 	rec := NewStepRecorder(n)
 	noise := newNoise2D(rng)
+	var n3 *noise3D
+	var n4 *noise4D
+	scaleZ := 1.0
+	scaleT := 1.0
+	if g.Is4D {
+		n4 = newNoise4D(rng)
+		scaleZ = 4.5 / math.Max(1, g.BoundsDepth)
+		scaleT = 4.5 / math.Max(1, g.BoundsT)
+	} else if g.Is3D {
+		n3 = newNoise3D(rng)
+		scaleZ = 4.5 / math.Max(1, g.BoundsDepth)
+	}
 
 	scaleX := 4.5 / math.Max(1, g.BoundsWidth)
 	scaleY := 4.5 / math.Max(1, g.BoundsHeight)
@@ -123,7 +135,18 @@ func generatePolyNoiseMST(g *PolyGraph, rng *rand.Rand) []Step {
 		}
 		mx := (e.P1.X + e.P2.X) * 0.5 * scaleX
 		my := (e.P1.Y + e.P2.Y) * 0.5 * scaleY
-		internal = append(internal, weightedEdge{eid: i, weight: noise.fbm(mx, my) + 0.04*rng.Float64()})
+		var elev float64
+		if g.Is4D {
+			mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
+			mt := (g.CenterT[e.A] + g.CenterT[e.B]) * 0.5 * scaleT
+			elev = n4.fbm(mx, my, mz, mt)
+		} else if g.Is3D {
+			mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
+			elev = n3.fbm(mx, my, mz)
+		} else {
+			elev = noise.fbm(mx, my)
+		}
+		internal = append(internal, weightedEdge{eid: i, weight: elev + 0.04*rng.Float64()})
 	}
 	sort.Slice(internal, func(i, j int) bool {
 		return internal[i].weight < internal[j].weight

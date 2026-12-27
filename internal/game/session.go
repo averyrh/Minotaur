@@ -16,37 +16,60 @@ var ErrPlayerInactive = errors.New("player is not active; spawn the player first
 // PlayerState is a JSON-serializable snapshot of the player character, optional
 // patrolling/pursuing enemies, play-grid scale, and optional RPG stats.
 type PlayerState struct {
-	Active          bool         `json:"active"`
-	Topology        string       `json:"topology"`
-	Pos             maze.Coord   `json:"pos"`
-	Start           maze.Coord   `json:"start"`
-	Goal            maze.Coord   `json:"goal"`
-	PosCell         int          `json:"posCell"`
-	StartCell       int          `json:"startCell"`
-	GoalCell        int          `json:"goalCell"`
-	VisitedCells    []int        `json:"visitedCells,omitempty"`
-	Moves           int          `json:"moves"`
-	Visited         []maze.Coord `json:"visited"`
-	Solved          bool         `json:"solved"`
-	Defeated        bool         `json:"defeated"`
-	ElapsedMs       int64        `json:"elapsedMs"`
-	EnemiesEnabled  bool         `json:"enemiesEnabled"`
-	RPGEnabled      bool         `json:"rpgEnabled"`
-	WideCorridors   bool         `json:"wideCorridors"`
-	PlayWidth       int          `json:"playWidth"`
-	PlayHeight      int          `json:"playHeight"`
-	PlayScale       int          `json:"playScale"`
-	OptimalMoves    int          `json:"optimalMoves"`
-	HP              int          `json:"hp"`
-	MaxHP           int          `json:"maxHp"`
-	Level           int          `json:"level"`
-	XP              int          `json:"xp"`
-	XPToNext        int          `json:"xpToNext"`
-	Attack          int          `json:"attack"`
-	EnemiesDefeated int          `json:"enemiesDefeated"`
-	Enemies         []Enemy      `json:"enemies"`
-	Potions         []Potion     `json:"potions"`
-	LastEvent       string       `json:"lastEvent,omitempty"`
+	Active           bool          `json:"active"`
+	Topology         string        `json:"topology"`
+	Pos              maze.Coord    `json:"pos"`
+	Start            maze.Coord    `json:"start"`
+	Goal             maze.Coord    `json:"goal"`
+	PosCell          int           `json:"posCell"`
+	StartCell        int           `json:"startCell"`
+	GoalCell         int           `json:"goalCell"`
+	Pos3D            *maze.Coord3D `json:"pos3d,omitempty"`
+	Start3D          *maze.Coord3D `json:"start3d,omitempty"`
+	Goal3D           *maze.Coord3D `json:"goal3d,omitempty"`
+	Pos4D            *maze.Coord4D `json:"pos4d,omitempty"`
+	Start4D          *maze.Coord4D `json:"start4d,omitempty"`
+	Goal4D           *maze.Coord4D `json:"goal4d,omitempty"`
+	VisitedCells     []int         `json:"visitedCells,omitempty"`
+	Moves            int           `json:"moves"`
+	Visited          []maze.Coord  `json:"visited"`
+	Solved           bool          `json:"solved"`
+	Defeated         bool          `json:"defeated"`
+	ElapsedMs        int64         `json:"elapsedMs"`
+	EnemiesEnabled   bool          `json:"enemiesEnabled"`
+	RPGEnabled       bool          `json:"rpgEnabled"`
+	WideCorridors    bool          `json:"wideCorridors"`
+	PlayWidth        int           `json:"playWidth"`
+	PlayHeight       int           `json:"playHeight"`
+	PlayDepth        int           `json:"playDepth,omitempty"`
+	PlaySizeT        int           `json:"playSizeT,omitempty"`
+	PlayScale        int           `json:"playScale"`
+	OptimalMoves     int           `json:"optimalMoves"`
+	HP               int           `json:"hp"`
+	MaxHP            int           `json:"maxHp"`
+	Level            int           `json:"level"`
+	XP               int           `json:"xp"`
+	XPToNext         int           `json:"xpToNext"`
+	Attack           int           `json:"attack"`
+	EnemiesDefeated  int           `json:"enemiesDefeated"`
+	PotionsCollected int           `json:"potionsCollected,omitempty"`
+	Enemies          []Enemy       `json:"enemies"`
+	Potions          []Potion      `json:"potions"`
+	LastEvent        string        `json:"lastEvent,omitempty"`
+	PlayMode         PlayMode      `json:"playMode,omitempty"`
+	TrialRule        TrialRule     `json:"trialRule,omitempty"`
+	FirstMoveClock   bool          `json:"firstMoveClock,omitempty"`
+	TimerStarted     bool          `json:"timerStarted"`
+	TimedOut         bool          `json:"timedOut,omitempty"`
+	Par              *ParTargets   `json:"par,omitempty"`
+	Waystones        []Waystone    `json:"waystones,omitempty"`
+	FogRadius        int           `json:"fogRadius,omitempty"`
+	VisibleCells     []int         `json:"visibleCells,omitempty"`
+	RevealedCells    []int         `json:"revealedCells,omitempty"`
+	AllowUndo        bool          `json:"allowUndo,omitempty"`
+	HintsUsed        int           `json:"hintsUsed,omitempty"`
+	UndoCount        int           `json:"undoCount,omitempty"`
+	Summary          *RunSummary   `json:"summary,omitempty"`
 }
 
 // MoveResult describes the outcome of a single arrow-key move request.
@@ -70,39 +93,80 @@ type Session struct {
 	playGrid  *maze.Grid
 	polyGraph *maze.PolyGraph
 
-	mu           sync.Mutex
-	player       PlayerState
-	startedAt    time.Time
-	rng          *rand.Rand
-	turnCount    int
-	nextPotionID int
+	mu               sync.Mutex
+	player           PlayerState
+	startedAt        time.Time
+	rng              *rand.Rand
+	turnCount        int
+	nextPotionID     int
+	history          []moveSnapshot
+	backtracks       int
+	revealedSet      map[int]bool
+	optimalTourPath  []maze.Coord
+	optimalTourCells []int
 }
 
 // NewSession wraps a completed maze GenerationResult in an interactive Session.
 func NewSession(id string, res *maze.GenerationResult) (*Session, error) {
-	if res.Poly != nil {
-		pg := maze.PolyGraphFromData(res.Poly)
+	if res == nil {
+		return nil, errors.New("generation result cannot be nil")
+	}
+	if res.Hyper4D != nil || res.Cube3D != nil || res.Poly != nil {
+		var pg *maze.PolyGraph
+		if res.Hyper4D != nil {
+			pg = maze.PolyGraphFromHyper4D(res.Hyper4D)
+		} else if res.Cube3D != nil {
+			pg = maze.PolyGraphFromCube3D(res.Cube3D)
+		} else {
+			pg = maze.PolyGraphFromData(res.Poly)
+		}
+		startCell, goalCell, optCells, _, _ := graphMeta(res)
 		optMoves := 0
-		if len(res.Poly.OptimalCells) > 0 {
-			optMoves = len(res.Poly.OptimalCells) - 1
+		if len(optCells) > 0 {
+			optMoves = len(optCells) - 1
+		}
+		p := PlayerState{
+			Active:       false,
+			Topology:     res.Topology,
+			PosCell:      startCell,
+			StartCell:    startCell,
+			GoalCell:     goalCell,
+			VisitedCells: []int{},
+			Visited:      []maze.Coord{},
+			Enemies:      []Enemy{},
+			Potions:      []Potion{},
+			PlayScale:    1,
+			OptimalMoves: optMoves,
+		}
+		if res.Hyper4D != nil {
+			w, h, d, sizeT := res.Hyper4D.Width, res.Hyper4D.Height, res.Hyper4D.Depth, res.Hyper4D.SizeT
+			start4 := maze.CellCoord4D(res.Hyper4D, startCell)
+			goal4 := maze.CellCoord4D(res.Hyper4D, goalCell)
+			pos4 := start4
+			p.Pos4D = &pos4
+			p.Start4D = &start4
+			p.Goal4D = &goal4
+			p.PlayWidth = w
+			p.PlayHeight = h
+			p.PlayDepth = d
+			p.PlaySizeT = sizeT
+		} else if res.Cube3D != nil {
+			w, h, d := res.Cube3D.Width, res.Cube3D.Height, res.Cube3D.Depth
+			start3 := maze.CellCoord3D(res.Cube3D, startCell)
+			goal3 := maze.CellCoord3D(res.Cube3D, goalCell)
+			pos3 := start3
+			p.Pos3D = &pos3
+			p.Start3D = &start3
+			p.Goal3D = &goal3
+			p.PlayWidth = w
+			p.PlayHeight = h
+			p.PlayDepth = d
 		}
 		return &Session{
 			ID:        id,
 			Result:    res,
 			polyGraph: pg,
-			player: PlayerState{
-				Active:       false,
-				Topology:     res.Topology,
-				PosCell:      res.Poly.StartCell,
-				StartCell:    res.Poly.StartCell,
-				GoalCell:     res.Poly.GoalCell,
-				VisitedCells: []int{},
-				Visited:      []maze.Coord{},
-				Enemies:      []Enemy{},
-				Potions:      []Potion{},
-				PlayScale:    1,
-				OptimalMoves: optMoves,
-			},
+			player:    p,
 		}, nil
 	}
 
@@ -151,13 +215,11 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	opts = normalizeSpawnOptions(opts)
+
 	if s.polyGraph != nil {
 		s.spawnPolyLocked(opts)
 		return s.snapshotLocked()
-	}
-
-	if !opts.Enemies {
-		opts.RPG = false
 	}
 
 	scale := 1
@@ -174,21 +236,33 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 		Y: s.Result.Goal.Y*scale + (scale - 1),
 	}
 
-	var optPath []maze.Coord
-	if len(s.Result.FinalWeave) > 0 && scale == 1 {
-		optPath = maze.SolveWeaveBFS(s.playGrid, s.Result.FinalWeave, playStart, playGoal)
-	} else {
-		optPath = maze.SolveBFS(s.playGrid, playStart, playGoal)
+	var weave []uint8
+	if scale == 1 && len(s.Result.FinalWeave) == s.playGrid.Width*s.playGrid.Height {
+		weave = s.Result.FinalWeave
 	}
-	optMoves := 0
-	if len(optPath) > 0 {
-		optMoves = len(optPath) - 1
-	}
+
+	waystones := placeGridWaystones(s.playGrid, weave, playStart, playGoal, opts.WaystoneCount)
+	optMoves, tourPath := computeGridTour(s.playGrid, weave, playStart, playGoal, waystones)
+
+	s.optimalTourPath = tourPath
+	s.optimalTourCells = nil
+	s.history = nil
+	s.backtracks = 0
+	s.revealedSet = nil
 
 	s.rng = rand.New(rand.NewPCG(s.Result.Seed^0x517cc1b727220a95, s.Result.Seed+1))
 	s.turnCount = 0
 	s.nextPotionID = 0
-	s.startedAt = time.Now()
+
+	timerStarted := true
+	if opts.FirstMoveClock {
+		s.startedAt = time.Time{}
+		timerStarted = false
+	} else {
+		s.startedAt = time.Now()
+	}
+
+	par := computeParTargets(maze.TopologySquare, optMoves, opts.WideCorridors, opts.FogRadius, len(waystones), opts.TrialRule)
 
 	enemies := []Enemy{}
 	if opts.Enemies {
@@ -215,6 +289,17 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 		OptimalMoves:   optMoves,
 		Enemies:        enemies,
 		Potions:        []Potion{},
+		PlayMode:       opts.PlayMode,
+		TrialRule:      opts.TrialRule,
+		FirstMoveClock: opts.FirstMoveClock,
+		TimerStarted:   timerStarted,
+		TimedOut:       false,
+		Par:            &par,
+		Waystones:      waystones,
+		FogRadius:      opts.FogRadius,
+		AllowUndo:      opts.AllowUndo,
+		HintsUsed:      0,
+		UndoCount:      0,
 	}
 
 	if opts.RPG {
@@ -227,6 +312,10 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 	}
 
 	s.player = p
+	s.recomputeFogLocked()
+	if s.player.Solved {
+		s.buildSummaryLocked()
+	}
 	if opts.RPG {
 		initPotions := max(2, min(4, len(enemies)/2))
 		s.spawnGridPotionsLocked(initPotions)
@@ -240,21 +329,52 @@ func (s *Session) Despawn() PlayerState {
 	defer s.mu.Unlock()
 
 	if s.polyGraph != nil {
-		s.player = PlayerState{
+		startCell, goalCell, optCells, _, _ := graphMeta(s.Result)
+		p := PlayerState{
 			Active:       false,
 			Topology:     s.Result.Topology,
-			PosCell:      s.Result.Poly.StartCell,
-			StartCell:    s.Result.Poly.StartCell,
-			GoalCell:     s.Result.Poly.GoalCell,
+			PosCell:      startCell,
+			StartCell:    startCell,
+			GoalCell:     goalCell,
 			VisitedCells: []int{},
 			Visited:      []maze.Coord{},
 			Enemies:      []Enemy{},
 			Potions:      []Potion{},
 			PlayScale:    1,
-			OptimalMoves: max(0, len(s.Result.Poly.OptimalCells)-1),
+			OptimalMoves: max(0, len(optCells)-1),
 		}
+		if s.Result.Hyper4D != nil {
+			w, h, d, sizeT := s.Result.Hyper4D.Width, s.Result.Hyper4D.Height, s.Result.Hyper4D.Depth, s.Result.Hyper4D.SizeT
+			start4 := maze.CellCoord4D(s.Result.Hyper4D, startCell)
+			goal4 := maze.CellCoord4D(s.Result.Hyper4D, goalCell)
+			pos4 := start4
+			p.Pos4D = &pos4
+			p.Start4D = &start4
+			p.Goal4D = &goal4
+			p.PlayWidth = w
+			p.PlayHeight = h
+			p.PlayDepth = d
+			p.PlaySizeT = sizeT
+		} else if s.Result.Cube3D != nil {
+			w, h, d := s.Result.Cube3D.Width, s.Result.Cube3D.Height, s.Result.Cube3D.Depth
+			start3 := maze.CellCoord3D(s.Result.Cube3D, startCell)
+			goal3 := maze.CellCoord3D(s.Result.Cube3D, goalCell)
+			pos3 := start3
+			p.Pos3D = &pos3
+			p.Start3D = &start3
+			p.Goal3D = &goal3
+			p.PlayWidth = w
+			p.PlayHeight = h
+			p.PlayDepth = d
+		}
+		s.player = p
 		s.startedAt = time.Time{}
 		s.turnCount = 0
+		s.history = nil
+		s.backtracks = 0
+		s.revealedSet = nil
+		s.optimalTourPath = nil
+		s.optimalTourCells = nil
 		return s.snapshotLocked()
 	}
 
@@ -275,6 +395,11 @@ func (s *Session) Despawn() PlayerState {
 	}
 	s.startedAt = time.Time{}
 	s.turnCount = 0
+	s.history = nil
+	s.backtracks = 0
+	s.revealedSet = nil
+	s.optimalTourPath = nil
+	s.optimalTourCells = nil
 	return s.snapshotLocked()
 }
 
@@ -290,11 +415,19 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 		return MoveResult{}, ErrPlayerInactive
 	}
 
-	if !s.player.Solved && !s.player.Defeated && !s.startedAt.IsZero() {
+	if !s.player.Solved && !s.player.Defeated && !s.player.TimedOut && s.player.TimerStarted && !s.startedAt.IsZero() {
 		s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if s.checkTimeoutLocked() {
+			return MoveResult{
+				Moved:     false,
+				Blocked:   false,
+				Direction: dir.String(),
+				Player:    s.snapshotLocked(),
+			}, nil
+		}
 	}
 
-	if s.player.Solved || s.player.Defeated {
+	if s.player.Solved || s.player.Defeated || s.player.TimedOut {
 		return MoveResult{
 			Moved:     false,
 			Blocked:   false,
@@ -306,6 +439,30 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 	s.player.LastEvent = ""
 
 	if s.polyGraph != nil {
+		if s.Result.Hyper4D != nil {
+			dir4, ok := dirTo4D(dir)
+			if !ok {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			return s.move4DLocked(dir4)
+		}
+		if s.Result.Cube3D != nil {
+			dir3, ok := dirTo3D(dir)
+			if !ok {
+				return MoveResult{
+					Moved:     false,
+					Blocked:   true,
+					Direction: dir.String(),
+					Player:    s.snapshotLocked(),
+				}, nil
+			}
+			return s.move3DLocked(dir3)
+		}
 		return s.movePolyDirLocked(dir)
 	}
 
@@ -321,6 +478,7 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 
 	// Check for an enemy occupying the target cell before stepping onto it.
 	if enemyIdx := s.findLivingEnemyAtLocked(next); enemyIdx != -1 {
+		s.startClockOnFirstMoveLocked()
 		s.player.Moves++
 		s.turnCount++
 
@@ -329,6 +487,9 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 
 		if !s.player.RPGEnabled {
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Caught by a %s! Press Respawn (R) to try again.", label)
 			return MoveResult{
 				Moved:     false,
@@ -371,14 +532,20 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 			}
 
 			if next == s.player.Goal {
-				s.player.Solved = true
-				if !s.startedAt.IsZero() {
-					s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+				if rem := s.remainingWaystonesLocked(); rem > 0 {
+					s.player.LastEvent += fmt.Sprintf(" Goal sealed — collect %d remaining Waystone(s) first.", rem)
+				} else {
+					s.player.Solved = true
+					if !s.startedAt.IsZero() {
+						s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+					}
+					s.buildSummaryLocked()
 				}
 			} else {
 				s.stepEnemiesLocked(enemyID)
 				s.maybeSpawnGridPotionLocked()
 			}
+			s.recomputeFogLocked()
 
 			return MoveResult{
 				Moved:     true,
@@ -394,6 +561,9 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 		if s.player.HP <= 0 {
 			s.player.HP = 0
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Defeated by %s! Press Respawn (R) to try again.", label)
 		} else {
 			s.player.LastEvent = fmt.Sprintf("Hit %s for %d dmg (%d/%d HP left); took %d dmg.", label, s.player.Attack, e.HP, e.MaxHP, e.Attack)
@@ -409,6 +579,11 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 	}
 
 	// Open unoccupied passage: advance player and update enemies.
+	s.startClockOnFirstMoveLocked()
+	s.pushHistoryLocked()
+	if s.isVisitedGridLocked(next) {
+		s.backtracks++
+	}
 	s.player.Pos = next
 	s.player.Moves++
 	s.turnCount++
@@ -419,15 +594,34 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 
 	healed := s.tryCollectGridPotionLocked(next)
 
+	for i := range s.player.Waystones {
+		if !s.player.Waystones[i].Collected && s.player.Waystones[i].Pos == next {
+			s.player.Waystones[i].Collected = true
+			rem := s.remainingWaystonesLocked()
+			if rem == 0 {
+				s.player.LastEvent = "All Waystones gathered! The Goal is now unlocked."
+			} else {
+				s.player.LastEvent = fmt.Sprintf("Waystone gathered! %d remaining.", rem)
+			}
+		}
+	}
+
 	if next == s.player.Goal {
-		s.player.Solved = true
-		if !s.startedAt.IsZero() {
-			s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+		if rem := s.remainingWaystonesLocked(); rem > 0 {
+			s.player.LastEvent = fmt.Sprintf("Goal sealed — collect %d remaining Waystone(s) first.", rem)
+		} else {
+			s.player.Solved = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
+			s.buildSummaryLocked()
 		}
 	} else if s.player.EnemiesEnabled {
 		s.stepEnemiesLocked(0)
 		s.maybeSpawnGridPotionLocked()
 	}
+
+	s.recomputeFogLocked()
 
 	return MoveResult{
 		Moved:     true,
@@ -460,5 +654,77 @@ func (s *Session) snapshotLocked() PlayerState {
 	cp.VisitedCells = visitedCells
 	cp.Enemies = enemies
 	cp.Potions = potions
+	if s.player.Pos3D != nil {
+		v := *s.player.Pos3D
+		cp.Pos3D = &v
+	}
+	if s.player.Start3D != nil {
+		v := *s.player.Start3D
+		cp.Start3D = &v
+	}
+	if s.player.Goal3D != nil {
+		v := *s.player.Goal3D
+		cp.Goal3D = &v
+	}
+	if s.player.Pos4D != nil {
+		v := *s.player.Pos4D
+		cp.Pos4D = &v
+	}
+	if s.player.Start4D != nil {
+		v := *s.player.Start4D
+		cp.Start4D = &v
+	}
+	if s.player.Goal4D != nil {
+		v := *s.player.Goal4D
+		cp.Goal4D = &v
+	}
+	if s.player.Par != nil {
+		v := *s.player.Par
+		cp.Par = &v
+	}
+	if len(s.player.Waystones) > 0 {
+		ws := make([]Waystone, len(s.player.Waystones))
+		for i, w := range s.player.Waystones {
+			wc := w
+			if w.Pos3D != nil {
+				v := *w.Pos3D
+				wc.Pos3D = &v
+			}
+			if w.Pos4D != nil {
+				v := *w.Pos4D
+				wc.Pos4D = &v
+			}
+			ws[i] = wc
+		}
+		cp.Waystones = ws
+	}
+	if len(s.player.VisibleCells) > 0 {
+		vis := make([]int, len(s.player.VisibleCells))
+		copy(vis, s.player.VisibleCells)
+		cp.VisibleCells = vis
+	} else {
+		cp.VisibleCells = nil
+	}
+	if len(s.player.RevealedCells) > 0 {
+		rev := make([]int, len(s.player.RevealedCells))
+		copy(rev, s.player.RevealedCells)
+		cp.RevealedCells = rev
+	} else {
+		cp.RevealedCells = nil
+	}
+	if s.player.Summary != nil {
+		sum := *s.player.Summary
+		if len(s.player.Summary.OptimalTourPath) > 0 {
+			tp := make([]maze.Coord, len(s.player.Summary.OptimalTourPath))
+			copy(tp, s.player.Summary.OptimalTourPath)
+			sum.OptimalTourPath = tp
+		}
+		if len(s.player.Summary.OptimalTourCells) > 0 {
+			tc := make([]int, len(s.player.Summary.OptimalTourCells))
+			copy(tc, s.player.Summary.OptimalTourCells)
+			sum.OptimalTourCells = tc
+		}
+		cp.Summary = &sum
+	}
 	return cp
 }

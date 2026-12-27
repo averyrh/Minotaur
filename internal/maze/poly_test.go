@@ -127,6 +127,7 @@ func TestAllPolyTopologiesAndAlgorithms(t *testing.T) {
 		"noise_mst",
 		"voronoi_crystal",
 		"houston",
+		"chaos",
 	}
 
 	const seed uint64 = 314159

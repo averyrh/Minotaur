@@ -74,12 +74,15 @@ func (DFSGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 		Marks:   []CellMark{Mark(start, StateVisited)},
 	})
 
+	var nbrBuf [4]NeighborEdge
 	unvisited := make([]NeighborEdge, 0, 4)
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		unvisited = unvisited[:0]
 
-		for _, edge := range grid.Neighbors(cur) {
+		nNbr := grid.NeighborsInto(cur, &nbrBuf)
+		for i := 0; i < nNbr; i++ {
+			edge := nbrBuf[i]
 			if !visited[grid.Index(edge.Coord)] {
 				unvisited = append(unvisited, edge)
 			}

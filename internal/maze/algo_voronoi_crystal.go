@@ -76,6 +76,7 @@ func (VoronoiCrystalGenerator) Generate(width, height int, rng *rand.Rand) (*Gri
 	}
 	frontier := make([]frontierEdge, 0, n*2)
 	seedMarks := make([]CellMark, numSeeds)
+	var nbrBuf [4]NeighborEdge
 	for k := 0; k < numSeeds; k++ {
 		s := allCells[k]
 		owner[grid.Index(s)] = k
@@ -84,7 +85,9 @@ func (VoronoiCrystalGenerator) Generate(width, height int, rng *rand.Rand) (*Gri
 			st = StateActiveSet
 		}
 		seedMarks[k] = Mark(s, st)
-		for _, edge := range grid.Neighbors(s) {
+		nNbr := grid.NeighborsInto(s, &nbrBuf)
+		for i := 0; i < nNbr; i++ {
+			edge := nbrBuf[i]
 			frontier = append(frontier, frontierEdge{from: s, to: edge.Coord, dir: edge.Dir, seed: k})
 		}
 	}
@@ -121,7 +124,9 @@ func (VoronoiCrystalGenerator) Generate(width, height int, rng *rand.Rand) (*Gri
 			Marks:   []CellMark{Mark(fe.to, st)},
 		})
 
-		for _, edge := range grid.Neighbors(fe.to) {
+		nNbr := grid.NeighborsInto(fe.to, &nbrBuf)
+		for i := 0; i < nNbr; i++ {
+			edge := nbrBuf[i]
 			if owner[grid.Index(edge.Coord)] == -1 {
 				frontier = append(frontier, frontierEdge{from: fe.to, to: edge.Coord, dir: edge.Dir, seed: fe.seed})
 			}

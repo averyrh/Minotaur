@@ -7,26 +7,44 @@ import (
 
 // Topology identifies the tile geometry used to build a maze.
 const (
-	TopologySquare   = "square"
-	TopologyHex      = "hex"
-	TopologyPentagon = "pentagon"
-	TopologyTriangle = "triangle"
-	TopologyPolar    = "polar"
+	TopologySquare     = "square"
+	TopologyHex        = "hex"
+	TopologyPentagon   = "pentagon"
+	TopologyTriangle   = "triangle"
+	TopologyPolar      = "polar"
+	TopologyCube3D     = "cube3d"
+	TopologyHyper4D    = "hyper4d"
+	TopologyHex3D      = "hex3d"
+	TopologyPentagon3D = "pentagon3d"
+	TopologyTriangle3D = "triangle3d"
+	TopologyPolar3D    = "polar3d"
+	TopologyHex4D      = "hex4d"
+	TopologyPentagon4D = "pentagon4d"
+	TopologyTriangle4D = "triangle4d"
+	TopologyPolar4D    = "polar4d"
 )
 
 // TopologyInfo describes a maze tile geometry for the UI and API validation.
 type TopologyInfo struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
+	Dimension     int    `json:"dimension"`
+	BaseShape     string `json:"baseShape"`
 	CellShape     string `json:"cellShape"`
 	MaxNeighbors  int    `json:"maxNeighbors"`
 	Description   string `json:"description"`
 	DefaultWidth  int    `json:"defaultWidth"`
 	DefaultHeight int    `json:"defaultHeight"`
+	DefaultDepth  int    `json:"defaultDepth,omitempty"`
+	DefaultSizeT  int    `json:"defaultSizeT,omitempty"`
 	MinWidth      int    `json:"minWidth"`
 	MaxWidth      int    `json:"maxWidth"`
 	MinHeight     int    `json:"minHeight"`
 	MaxHeight     int    `json:"maxHeight"`
+	MinDepth      int    `json:"minDepth,omitempty"`
+	MaxDepth      int    `json:"maxDepth,omitempty"`
+	MinSizeT      int    `json:"minSizeT,omitempty"`
+	MaxSizeT      int    `json:"maxSizeT,omitempty"`
 	SingleDim     bool   `json:"singleDim,omitempty"`
 }
 
@@ -36,9 +54,11 @@ func ListTopologies() []TopologyInfo {
 		{
 			ID:            TopologySquare,
 			Name:          "Square Grid (4-sided)",
+			Dimension:     2,
+			BaseShape:     "square",
 			CellShape:     "Square",
 			MaxNeighbors:  4,
-			Description:   "Classic orthogonal grid supporting all 19 algorithms and 2× wide play corridors.",
+			Description:   "Classic orthogonal grid supporting all 20 algorithms and 2× wide play corridors.",
 			DefaultWidth:  21,
 			DefaultHeight: 15,
 			MinWidth:      MinSize,
@@ -49,54 +69,259 @@ func ListTopologies() []TopologyInfo {
 		{
 			ID:            TopologyHex,
 			Name:          "Hexagonal Honeycomb (6-sided)",
+			Dimension:     2,
+			BaseShape:     "hex",
 			CellShape:     "Hexagon",
 			MaxNeighbors:  6,
 			Description:   "Regular pointy-top hexagons with 6 neighbors per interior cell for organic branching.",
 			DefaultWidth:  15,
 			DefaultHeight: 11,
 			MinWidth:      4,
-			MaxWidth:      26,
+			MaxWidth:      36,
 			MinHeight:     4,
-			MaxHeight:     20,
+			MaxHeight:     28,
 		},
 		{
 			ID:            TopologyPentagon,
 			Name:          "Cairo Pentagonal (5-sided)",
+			Dimension:     2,
+			BaseShape:     "pentagon",
 			CellShape:     "Cairo Pentagon",
 			MaxNeighbors:  5,
 			Description:   "Authentic equilateral Cairo pentagons (dual of the snub square tiling) with 5 neighbors each.",
 			DefaultWidth:  8,
 			DefaultHeight: 6,
 			MinWidth:      3,
-			MaxWidth:      14,
+			MaxWidth:      20,
 			MinHeight:     3,
-			MaxHeight:     12,
+			MaxHeight:     16,
 		},
 		{
 			ID:            TopologyTriangle,
 			Name:          "Triangular Delta (3-sided)",
+			Dimension:     2,
+			BaseShape:     "triangle",
 			CellShape:     "Triangle",
 			MaxNeighbors:  3,
 			Description:   "Alternating equilateral triangles with only 3 exits per cell, creating tight jagged tunnels.",
 			DefaultWidth:  18,
 			DefaultHeight: 10,
 			MinWidth:      6,
-			MaxWidth:      30,
+			MaxWidth:      44,
 			MinHeight:     4,
-			MaxHeight:     18,
+			MaxHeight:     26,
 		},
 		{
 			ID:            TopologyPolar,
 			Name:          "Polar Circular Rings",
+			Dimension:     2,
+			BaseShape:     "polar",
 			CellShape:     "Ring Sector",
 			MaxNeighbors:  5,
 			Description:   "Concentric circular rings (Theta maze) subdividing outward around a central octagon hub.",
 			DefaultWidth:  8,
 			DefaultHeight: 8,
 			MinWidth:      4,
-			MaxWidth:      12,
+			MaxWidth:      16,
 			MinHeight:     4,
-			MaxHeight:     12,
+			MaxHeight:     16,
+			SingleDim:     true,
+		},
+		{
+			ID:            TopologyCube3D,
+			Name:          "3D Cube (6-faced)",
+			Dimension:     3,
+			BaseShape:     "square",
+			CellShape:     "Cube",
+			MaxNeighbors:  6,
+			Description:   "True 3D cubic lattice where corridors tunnel through all 6 faces (N/S/E/W/Up/Down) with live cutaway, slice, and exploded views.",
+			DefaultWidth:  5,
+			DefaultHeight: 5,
+			DefaultDepth:  5,
+			MinWidth:      3,
+			MaxWidth:      11,
+			MinHeight:     3,
+			MaxHeight:     11,
+			MinDepth:      3,
+			MaxDepth:      11,
+		},
+		{
+			ID:            TopologyHex3D,
+			Name:          "3D Hexagonal Prism (8-faced)",
+			Dimension:     3,
+			BaseShape:     "hex",
+			CellShape:     "Hex Prism",
+			MaxNeighbors:  8,
+			Description:   "Extruded honeycomb lattice where each hexagonal prism links 6 planar neighbors plus Up/Down shafts across Z layers.",
+			DefaultWidth:  5,
+			DefaultHeight: 4,
+			DefaultDepth:  4,
+			MinWidth:      3,
+			MaxWidth:      9,
+			MinHeight:     3,
+			MaxHeight:     9,
+			MinDepth:      2,
+			MaxDepth:      8,
+		},
+		{
+			ID:            TopologyPentagon3D,
+			Name:          "3D Cairo Pentagonal Prism (7-faced)",
+			Dimension:     3,
+			BaseShape:     "pentagon",
+			CellShape:     "Pentagonal Prism",
+			MaxNeighbors:  7,
+			Description:   "Stacked equilateral Cairo pentagon layers connected by 5 planar walls and vertical Up/Down shafts.",
+			DefaultWidth:  4,
+			DefaultHeight: 3,
+			DefaultDepth:  4,
+			MinWidth:      2,
+			MaxWidth:      7,
+			MinHeight:     2,
+			MaxHeight:     7,
+			MinDepth:      2,
+			MaxDepth:      6,
+		},
+		{
+			ID:            TopologyTriangle3D,
+			Name:          "3D Triangular Prism (5-faced)",
+			Dimension:     3,
+			BaseShape:     "triangle",
+			CellShape:     "Triangular Prism",
+			MaxNeighbors:  5,
+			Description:   "Alternating equilateral triangular prism layers with 3 planar neighbors and vertical Up/Down shafts.",
+			DefaultWidth:  6,
+			DefaultHeight: 4,
+			DefaultDepth:  4,
+			MinWidth:      4,
+			MaxWidth:      14,
+			MinHeight:     2,
+			MaxHeight:     8,
+			MinDepth:      2,
+			MaxDepth:      8,
+		},
+		{
+			ID:            TopologyPolar3D,
+			Name:          "3D Cylindrical Polar Rings",
+			Dimension:     3,
+			BaseShape:     "polar",
+			CellShape:     "Ring Prism",
+			MaxNeighbors:  7,
+			Description:   "Concentric circular Theta-maze rings stacked vertically into a cylinder with radial shafts between floors.",
+			DefaultWidth:  4,
+			DefaultHeight: 4,
+			DefaultDepth:  4,
+			MinWidth:      3,
+			MaxWidth:      6,
+			MinHeight:     3,
+			MaxHeight:     6,
+			MinDepth:      2,
+			MaxDepth:      8,
+			SingleDim:     true,
+		},
+		{
+			ID:            TopologyHyper4D,
+			Name:          "4D Hypercube (8-faced)",
+			Dimension:     4,
+			BaseShape:     "square",
+			CellShape:     "Tesseract",
+			MaxNeighbors:  8,
+			Description:   "True 4D spacetime hypercube where corridors tunnel across 3D space (N/S/E/W/Up/Down) and Time (Future/Past) with Time Morph, Time Gallery, and Tesseract 4D views.",
+			DefaultWidth:  4,
+			DefaultHeight: 4,
+			DefaultDepth:  4,
+			DefaultSizeT:  4,
+			MinWidth:      2,
+			MaxWidth:      6,
+			MinHeight:     2,
+			MaxHeight:     6,
+			MinDepth:      2,
+			MaxDepth:      6,
+			MinSizeT:      2,
+			MaxSizeT:      6,
+		},
+		{
+			ID:            TopologyHex4D,
+			Name:          "4D Hexagonal Hyperprism (10-faced)",
+			Dimension:     4,
+			BaseShape:     "hex",
+			CellShape:     "Hex Hyperprism",
+			MaxNeighbors:  10,
+			Description:   "Honeycomb prism extruded across both Z space layers and T time eras with 10 possible exits per interior cell.",
+			DefaultWidth:  4,
+			DefaultHeight: 3,
+			DefaultDepth:  3,
+			DefaultSizeT:  3,
+			MinWidth:      2,
+			MaxWidth:      6,
+			MinHeight:     2,
+			MaxHeight:     6,
+			MinDepth:      2,
+			MaxDepth:      5,
+			MinSizeT:      2,
+			MaxSizeT:      5,
+		},
+		{
+			ID:            TopologyPentagon4D,
+			Name:          "4D Cairo Pentagonal Hyperprism (9-faced)",
+			Dimension:     4,
+			BaseShape:     "pentagon",
+			CellShape:     "Pentagonal Hyperprism",
+			MaxNeighbors:  9,
+			Description:   "Cairo pentagonal prisms extruded across Z layers and T spacetime eras with 9 possible exits per interior cell.",
+			DefaultWidth:  3,
+			DefaultHeight: 3,
+			DefaultDepth:  3,
+			DefaultSizeT:  3,
+			MinWidth:      2,
+			MaxWidth:      5,
+			MinHeight:     2,
+			MaxHeight:     5,
+			MinDepth:      2,
+			MaxDepth:      5,
+			MinSizeT:      2,
+			MaxSizeT:      4,
+		},
+		{
+			ID:            TopologyTriangle4D,
+			Name:          "4D Triangular Hyperprism (7-faced)",
+			Dimension:     4,
+			BaseShape:     "triangle",
+			CellShape:     "Triangular Hyperprism",
+			MaxNeighbors:  7,
+			Description:   "Triangular Delta prisms extruded across Z space layers and T time eras with 7 possible exits per interior cell.",
+			DefaultWidth:  4,
+			DefaultHeight: 3,
+			DefaultDepth:  3,
+			DefaultSizeT:  3,
+			MinWidth:      3,
+			MaxWidth:      8,
+			MinHeight:     2,
+			MaxHeight:     5,
+			MinDepth:      2,
+			MaxDepth:      5,
+			MinSizeT:      2,
+			MaxSizeT:      5,
+		},
+		{
+			ID:            TopologyPolar4D,
+			Name:          "4D Cylindrical Polar Spacetime",
+			Dimension:     4,
+			BaseShape:     "polar",
+			CellShape:     "Ring Hyperprism",
+			MaxNeighbors:  9,
+			Description:   "Concentric circular Theta-maze cylinders extruded across Time eras with vertical and temporal portals.",
+			DefaultWidth:  3,
+			DefaultHeight: 3,
+			DefaultDepth:  3,
+			DefaultSizeT:  3,
+			MinWidth:      3,
+			MaxWidth:      5,
+			MinHeight:     3,
+			MaxHeight:     5,
+			MinDepth:      2,
+			MaxDepth:      5,
+			MinSizeT:      2,
+			MaxSizeT:      4,
 			SingleDim:     true,
 		},
 	}
@@ -110,6 +335,28 @@ func GetTopology(id string) (TopologyInfo, bool) {
 		}
 	}
 	return TopologyInfo{}, false
+}
+
+// Is3DTopology reports whether id names a 3-dimensional maze topology.
+func Is3DTopology(id string) bool {
+	info, ok := GetTopology(id)
+	return ok && info.Dimension == 3
+}
+
+// Is4DTopology reports whether id names a 4-dimensional maze topology.
+func Is4DTopology(id string) bool {
+	info, ok := GetTopology(id)
+	return ok && info.Dimension == 4
+}
+
+// TopologyBaseShape returns the 2D base tiling shape for id ("square", "hex",
+// "pentagon", "triangle", or "polar"), or "" if unknown.
+func TopologyBaseShape(id string) string {
+	info, ok := GetTopology(id)
+	if !ok {
+		return ""
+	}
+	return info.BaseShape
 }
 
 // Point is a 2D floating-point coordinate in normalized graph units.
@@ -163,6 +410,12 @@ type PolyGraph struct {
 	Adj          [][]PolyAdj
 	BoundsWidth  float64
 	BoundsHeight float64
+	Is3D         bool      `json:"-"`
+	Is4D         bool      `json:"-"`
+	BoundsDepth  float64   `json:"-"`
+	BoundsT      float64   `json:"-"`
+	CenterZ      []float64 `json:"-"`
+	CenterT      []float64 `json:"-"`
 }
 
 // PolyMazeData bundles everything the frontend and game engine need to render

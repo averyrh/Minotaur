@@ -78,8 +78,8 @@ func (BackbiteGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []u
 	if iterations < 300 {
 		iterations = 300
 	}
-	if iterations > 2000 {
-		iterations = 2000
+	if iterations > 3500 {
+		iterations = 3500
 	}
 
 	rec := NewStepRecorder(iterations + 2)
@@ -99,6 +99,8 @@ func (BackbiteGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []u
 		}
 	}
 
+	var nbrBuf [4]NeighborEdge
+	var candBuf [4]NeighborEdge
 	for step := 1; step <= iterations; step++ {
 		// Randomly flip head/tail so both endpoints evolve symmetrically.
 		if rng.IntN(2) == 0 {
@@ -106,19 +108,21 @@ func (BackbiteGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []u
 		}
 
 		tail := path[n-1]
-		nbrs := grid.Neighbors(tail)
-		candidates := make([]NeighborEdge, 0, 4)
-		for _, ne := range nbrs {
+		nNbr := grid.NeighborsInto(tail, &nbrBuf)
+		nCand := 0
+		for i := 0; i < nNbr; i++ {
+			ne := nbrBuf[i]
 			k := posIdx[grid.Index(ne.Coord)]
 			if k <= n-3 { // Exclude path[n-2] (already connected to tail).
-				candidates = append(candidates, ne)
+				candBuf[nCand] = ne
+				nCand++
 			}
 		}
-		if len(candidates) == 0 {
+		if nCand == 0 {
 			continue
 		}
 
-		chosen := candidates[rng.IntN(len(candidates))]
+		chosen := candBuf[rng.IntN(nCand)]
 		k := posIdx[grid.Index(chosen.Coord)]
 
 		// Backbite: carve tail <-> chosen, snip path[k] <-> path[k+1], reverse suffix.

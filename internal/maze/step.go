@@ -97,6 +97,16 @@ type AlgorithmInfo struct {
 	GridOnly        bool   `json:"gridOnly,omitempty"`
 	Imperfect       bool   `json:"imperfect,omitempty"`
 	Weave           bool   `json:"weave,omitempty"`
+	Chaos           bool   `json:"chaos,omitempty"`
+	ChaosScope      string `json:"chaosScope,omitempty"`
+}
+
+// ZoneInfo describes one regional partition inside a multi-algorithm maze (e.g., Chaos).
+type ZoneInfo struct {
+	ID            int    `json:"id"`
+	AlgorithmID   string `json:"algorithmId"`
+	AlgorithmName string `json:"algorithmName"`
+	CellCount     int    `json:"cellCount"`
 }
 
 // GenerationResult bundles the initial state, full step-by-step replay trace,
@@ -106,12 +116,16 @@ type GenerationResult struct {
 	Algorithm     AlgorithmInfo `json:"algorithm"`
 	Width         int           `json:"width"`
 	Height        int           `json:"height"`
+	Depth         int           `json:"depth,omitempty"`
+	SizeT         int           `json:"sizeT,omitempty"`
 	Seed          uint64        `json:"seed"`
 	InitialWalls  []uint8       `json:"initialWalls,omitempty"`
 	InitialStates []CellState   `json:"initialStates,omitempty"`
 	FinalWalls    []uint8       `json:"finalWalls,omitempty"`
 	FinalWeave    []uint8       `json:"finalWeave,omitempty"`
 	Poly          *PolyMazeData `json:"poly,omitempty"`
+	Cube3D        *Cube3DData   `json:"cube3d,omitempty"`
+	Hyper4D       *Hyper4DData  `json:"hyper4d,omitempty"`
 	Steps         []Step        `json:"steps"`
 	Start         Coord         `json:"start"`
 	Goal          Coord         `json:"goal"`
@@ -119,6 +133,9 @@ type GenerationResult struct {
 	Distances     []int         `json:"distances,omitempty"`
 	MaxDistance   int           `json:"maxDistance"`
 	DeadEnds      int           `json:"deadEnds"`
+	ChaosLayout   string        `json:"chaosLayout,omitempty"`
+	Zones         []ZoneInfo    `json:"zones,omitempty"`
+	CellZones     []int         `json:"cellZones,omitempty"`
 }
 
 // StepRecorder is a lightweight helper that appends Steps to a slice.

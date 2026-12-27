@@ -3,6 +3,7 @@ package game
 import (
 	"fmt"
 	"math/rand/v2"
+	"time"
 
 	"minotaur/internal/maze"
 )
@@ -61,12 +62,37 @@ func profileForKind(kind EnemyKind) enemyProfile {
 	}
 }
 
+// PlayMode selects the high-level session rule set.
+type PlayMode string
+
+const (
+	PlayModeNone      PlayMode = ""
+	PlayModeExplore   PlayMode = "explore"
+	PlayModeTimeTrial PlayMode = "time_trial"
+	PlayModeAction    PlayMode = "action"
+)
+
+// TrialRule configures the clock behavior during time trials.
+type TrialRule string
+
+const (
+	TrialRuleNone      TrialRule = ""
+	TrialRuleZenPace   TrialRule = "zen_pace"
+	TrialRuleCountdown TrialRule = "countdown"
+)
+
 // SpawnOptions configures optional gameplay features when spawning the player.
 // RPG health and leveling automatically require Enemies to be enabled.
 type SpawnOptions struct {
-	Enemies       bool `json:"enemies"`
-	RPG           bool `json:"rpg"`
-	WideCorridors bool `json:"wideCorridors"`
+	Enemies        bool      `json:"enemies"`
+	RPG            bool      `json:"rpg"`
+	WideCorridors  bool      `json:"wideCorridors"`
+	PlayMode       PlayMode  `json:"playMode,omitempty"`
+	TrialRule      TrialRule `json:"trialRule,omitempty"`
+	FirstMoveClock bool      `json:"firstMoveClock,omitempty"`
+	WaystoneCount  int       `json:"waystoneCount,omitempty"`
+	FogRadius      int       `json:"fogRadius,omitempty"`
+	AllowUndo      bool      `json:"allowUndo,omitempty"`
 }
 
 // Enemy represents a patrolling/pursuing square enemy inside the play grid.
@@ -136,8 +162,8 @@ func spawnEnemies(res *maze.GenerationResult, scale int, playStart, playGoal maz
 	if targetCount < 3 {
 		targetCount = 3
 	}
-	if targetCount > 14 {
-		targetCount = 14
+	if targetCount > 20 {
+		targetCount = 20
 	}
 
 	collectCandidates := func(minStartDist int) []maze.Coord {
@@ -396,7 +422,8 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 		}
 	}
 
-	playerDists := computeBoundedDistances(s.playGrid, s.activeWeaveLocked(), s.player.Pos, maxVision)
+	weave := s.activeWeaveLocked()
+	playerDists := computeBoundedDistances(s.playGrid, weave, s.player.Pos, maxVision)
 
 	for i := range s.player.Enemies {
 		e := &s.player.Enemies[i]
@@ -419,7 +446,7 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 			shorter := make([]maze.Coord, 0, 4)
 			flank := make([]maze.Coord, 0, 4)
 			for _, dir := range maze.AllDirections {
-				_, cand, ok := stepAcrossWeave(s.playGrid, s.activeWeaveLocked(), e.Pos, dir)
+				_, cand, ok := stepAcrossWeave(s.playGrid, weave, e.Pos, dir)
 				if !ok {
 					continue
 				}
@@ -447,7 +474,7 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 			preferred := make([]maze.Coord, 0, 4)
 			fallback := make([]maze.Coord, 0, 4)
 			for _, dir := range maze.AllDirections {
-				_, cand, ok := stepAcrossWeave(s.playGrid, s.activeWeaveLocked(), e.Pos, dir)
+				_, cand, ok := stepAcrossWeave(s.playGrid, weave, e.Pos, dir)
 				if !ok {
 					continue
 				}
@@ -480,6 +507,9 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 				if s.player.HP <= 0 {
 					s.player.HP = 0
 					s.player.Defeated = true
+					if !s.startedAt.IsZero() {
+						s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+					}
 					s.player.LastEvent = fmt.Sprintf("Defeated by a %s! Press Respawn (R).", e.Kind.displayName())
 					return
 				}
@@ -498,6 +528,9 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 			e.Pos = next
 			occupied[next] = true
 			s.player.Defeated = true
+			if !s.startedAt.IsZero() {
+				s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+			}
 			s.player.LastEvent = fmt.Sprintf("Caught by a %s! Press Respawn (R).", e.Kind.displayName())
 			return
 		}

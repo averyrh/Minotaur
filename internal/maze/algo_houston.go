@@ -57,9 +57,10 @@ func (HoustonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []ui
 		Marks:   []CellMark{Mark(cur, StateVisited)},
 	})
 
+	var nbrBuf [4]NeighborEdge
 	for visitedCount < threshold {
-		nbrs := grid.Neighbors(cur)
-		chosen := nbrs[rng.IntN(len(nbrs))]
+		nNbr := grid.NeighborsInto(cur, &nbrBuf)
+		chosen := nbrBuf[rng.IntN(nNbr)]
 		next := chosen.Coord
 		nextIdx := grid.Index(next)
 		if !visited[nextIdx] {
@@ -98,16 +99,23 @@ func (HoustonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []ui
 	})
 
 	const maxWalkTraceSteps = 5000
+	walkIndex := make([]int, total)
+	for i := range walkIndex {
+		walkIndex[i] = -1
+	}
+	walkPath := make([]Coord, 0, 64)
 	for _, start := range candidates {
 		if visitedCount == total {
 			break
 		}
-		if visited[grid.Index(start)] {
+		startIdx := grid.Index(start)
+		if visited[startIdx] {
 			continue
 		}
 
-		walkPath := []Coord{start}
-		walkIndex := map[Coord]int{start: 0}
+		walkPath = walkPath[:0]
+		walkPath = append(walkPath, start)
+		walkIndex[startIdx] = 0
 		rec.Record(Step{
 			Kind:    StepWalk,
 			Message: fmt.Sprintf("Wilson phase: walk from (%d, %d) (%d remaining).", start.X, start.Y, total-visitedCount),
@@ -117,11 +125,15 @@ func (HoustonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []ui
 
 		for {
 			cur := walkPath[len(walkPath)-1]
-			nbrs := grid.Neighbors(cur)
-			chosen := nbrs[rng.IntN(len(nbrs))]
+			nNbr := grid.NeighborsInto(cur, &nbrBuf)
+			chosen := nbrBuf[rng.IntN(nNbr)]
 			next := chosen.Coord
+			nextIdx := grid.Index(next)
 
-			if visited[grid.Index(next)] {
+			if visited[nextIdx] {
+				for _, c := range walkPath {
+					walkIndex[grid.Index(c)] = -1
+				}
 				walkPath = append(walkPath, next)
 				for i := 0; i < len(walkPath)-1; i++ {
 					a := walkPath[i]
@@ -155,12 +167,12 @@ func (HoustonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []ui
 				break
 			}
 
-			if idx, inWalk := walkIndex[next]; inWalk {
+			if idx := walkIndex[nextIdx]; idx != -1 {
 				erased := make([]Coord, len(walkPath)-(idx+1))
 				copy(erased, walkPath[idx+1:])
 				marks := make([]CellMark, len(erased))
 				for i, c := range erased {
-					delete(walkIndex, c)
+					walkIndex[grid.Index(c)] = -1
 					marks[i] = Mark(c, StateUnvisited)
 				}
 				walkPath = walkPath[:idx+1]
@@ -174,7 +186,7 @@ func (HoustonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []ui
 				continue
 			}
 
-			walkIndex[next] = len(walkPath)
+			walkIndex[nextIdx] = len(walkPath)
 			walkPath = append(walkPath, next)
 			if rec.Len() < maxWalkTraceSteps || len(walkPath)%4 == 0 {
 				rec.Record(Step{

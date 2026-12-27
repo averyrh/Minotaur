@@ -93,14 +93,20 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 		}
 	}
 
+	// Reusable scratch buffers to avoid O(N^2) allocations inside propagate & collapse.
+	queue := make([]int, 0, n)
+	inQueue := make([]int, n)
+	stamp := 0
+
 	propagate := func(startIdx int) {
-		queue := []int{startIdx}
-		inQueue := make([]bool, n)
-		inQueue[startIdx] = true
+		stamp++
+		queue = queue[:0]
+		queue = append(queue, startIdx)
+		inQueue[startIdx] = stamp
 
 		for head := 0; head < len(queue); head++ {
 			idx := queue[head]
-			inQueue[idx] = false
+			inQueue[idx] = 0
 			c := grid.CoordAt(idx)
 
 			for _, d := range AllDirections {
@@ -124,6 +130,9 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 					} else {
 						canClose = true
 					}
+					if canOpen && canClose {
+						break
+					}
 				}
 
 				oldDom := domain[nIdx]
@@ -140,8 +149,8 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 
 				if newDom != 0 && newDom != oldDom {
 					domain[nIdx] = newDom
-					if !inQueue[nIdx] {
-						inQueue[nIdx] = true
+					if inQueue[nIdx] != stamp {
+						inQueue[nIdx] = stamp
 						queue = append(queue, nIdx)
 					}
 				}
@@ -149,10 +158,17 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 		}
 	}
 
+	type wfcCand struct {
+		mask   uint8
+		weight int
+	}
+	ties := make([]int, 0, n)
+	cands := make([]wfcCand, 0, 15)
+
 	for done := 0; done < n; done++ {
 		// Pick uncollapsed cell with minimum entropy (fewest remaining tile masks).
 		bestEntropy := 100
-		var ties []int
+		ties = ties[:0]
 		for i := 0; i < n; i++ {
 			if collapsed[i] {
 				continue
@@ -192,11 +208,7 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 			}
 		}
 
-		type cand struct {
-			mask   uint8
-			weight int
-		}
-		var cands []cand
+		cands = cands[:0]
 		totalW := 0
 		for m := 1; m <= 15; m++ {
 			if domain[idx]&(1<<uint(m)) == 0 {
@@ -206,7 +218,7 @@ func (WFCGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uint8,
 				continue
 			}
 			w := wfcTileWeight(m)
-			cands = append(cands, cand{mask: uint8(m), weight: w})
+			cands = append(cands, wfcCand{mask: uint8(m), weight: w})
 			totalW += w
 		}
 

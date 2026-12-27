@@ -82,10 +82,11 @@ func (AldousBroderGenerator) Generate(width, height int, rng *rand.Rand) (*Grid,
 	const maxUncompressedSteps = 6000
 	walkMoves := 0
 	skippedSinceLastFrame := 0
+	var nbrBuf [4]NeighborEdge
 
 	for remaining > 0 {
-		neighbors := grid.Neighbors(cur)
-		chosen := neighbors[rng.IntN(len(neighbors))]
+		nNbr := grid.NeighborsInto(cur, &nbrBuf)
+		chosen := nbrBuf[rng.IntN(nNbr)]
 		next := chosen.Coord
 		walkMoves++
 

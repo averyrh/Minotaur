@@ -30,6 +30,9 @@ func main() {
 		Addr:              *addr,
 		Handler:           web.NewServer(maze.DefaultRegistry, game.NewStore(64)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	url := fmt.Sprintf("http://%s", *addr)

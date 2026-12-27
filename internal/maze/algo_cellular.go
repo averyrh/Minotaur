@@ -61,17 +61,26 @@ func (CellularAutomataGenerator) Generate(width, height int, rng *rand.Rand) (*G
 		}
 	}
 
+	prevAlive := make([]bool, n)
+	hasPrev := false
+
 	syncWalls := func() ([]WallOp, []CellMark) {
 		var ops []WallOp
-		marks := make([]CellMark, 0, n)
+		var marks []CellMark
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				c := Coord{X: x, Y: y}
 				idx := y*width + x
-				if alive[idx] {
-					marks = append(marks, Mark(c, StateActiveSet))
-				} else {
-					marks = append(marks, Mark(c, StateUnvisited))
+				if !hasPrev {
+					if alive[idx] {
+						marks = append(marks, Mark(c, StateActiveSet))
+					}
+				} else if alive[idx] != prevAlive[idx] {
+					if alive[idx] {
+						marks = append(marks, Mark(c, StateActiveSet))
+					} else {
+						marks = append(marks, Mark(c, StateUnvisited))
+					}
 				}
 				if x+1 < width {
 					east := Coord{X: x + 1, Y: y}
@@ -97,6 +106,8 @@ func (CellularAutomataGenerator) Generate(width, height int, rng *rand.Rand) (*G
 				}
 			}
 		}
+		copy(prevAlive, alive)
+		hasPrev = true
 		return ops, marks
 	}
 

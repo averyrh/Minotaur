@@ -9,9 +9,9 @@ const (
 	// MinSize is the minimum allowed width or height of a maze.
 	MinSize = 5
 	// MaxWidth caps horizontal dimensions so rendering and JSON traces stay responsive.
-	MaxWidth = 45
+	MaxWidth = 65
 	// MaxHeight caps vertical dimensions so rendering and JSON traces stay responsive.
-	MaxHeight = 35
+	MaxHeight = 50
 )
 
 // Generator is the common contract implemented by every maze algorithm in this package.
@@ -51,6 +51,7 @@ func NewRegistry() *Registry {
 		WFCGenerator{},
 		CellularAutomataGenerator{},
 		WeaveGenerator{},
+		ChaosGenerator{},
 	}
 
 	byID := make(map[string]Generator, len(generators))
@@ -67,7 +68,9 @@ func NewRegistry() *Registry {
 func (r *Registry) List() []AlgorithmInfo {
 	out := make([]AlgorithmInfo, len(r.order))
 	for i, gen := range r.order {
-		out[i] = gen.Info()
+		info := gen.Info()
+		info.ChaosScope = chaosScopeFor(info.ID)
+		out[i] = info
 	}
 	return out
 }
@@ -86,6 +89,12 @@ func (r *Registry) Generate(algoID string, width, height int, seed uint64) (*Gen
 // GenerateWithTopology runs the named algorithm on the requested tile topology
 // (square, hex, pentagon, triangle, or polar) with deterministic PCG seeding.
 func (r *Registry) GenerateWithTopology(topology, algoID string, width, height int, seed uint64) (*GenerationResult, error) {
+	return r.GenerateWithOptions(topology, algoID, width, height, seed, nil)
+}
+
+// GenerateWithOptions runs the named algorithm on the requested tile topology
+// with optional algorithm-specific configuration (such as Chaos mode parameters).
+func (r *Registry) GenerateWithOptions(topology, algoID string, width, height int, seed uint64, opts *GenerateOptions) (*GenerationResult, error) {
 	if topology == "" {
 		topology = TopologySquare
 	}
@@ -112,6 +121,11 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 	// Derive a deterministic PCG generator from seed.
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 
+	var chaosOpts *ChaosOptions
+	if opts != nil {
+		chaosOpts = opts.Chaos
+	}
+
 	if topology == TopologySquare {
 		var (
 			grid          *Grid
@@ -119,8 +133,17 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 			initialWalls  []uint8
 			initialStates []CellState
 			steps         []Step
+			zones         []ZoneInfo
+			cellZones     []int
+			chaosLayout   string
+			err           error
 		)
-		if wg, ok := gen.(WeaveCapable); ok {
+		if zc, ok := gen.(ZoneCapable); ok {
+			grid, initialWalls, initialStates, steps, zones, cellZones, chaosLayout, err = zc.GenerateWithZones(width, height, rng, chaosOpts)
+			if err != nil {
+				return nil, err
+			}
+		} else if wg, ok := gen.(WeaveCapable); ok {
 			grid, finalWeave, initialWalls, initialStates, steps = wg.GenerateWeave(width, height, rng)
 		} else {
 			grid, initialWalls, initialStates, steps = gen.Generate(width, height, rng)
@@ -157,11 +180,299 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 			Distances:     distances,
 			MaxDistance:   maxDist,
 			DeadEnds:      grid.DeadEndCount(),
+			ChaosLayout:   chaosLayout,
+			Zones:         zones,
+			CellZones:     cellZones,
 		}, nil
 	}
 
 	if gen.Info().GridOnly {
 		return nil, fmt.Errorf("algorithm %q only supports the square grid topology", algoID)
+	}
+
+	if Is3DTopology(topology) {
+		depth := topoInfo.DefaultDepth
+		if opts != nil && opts.Depth != 0 {
+			depth = opts.Depth
+		}
+		if depth < topoInfo.MinDepth || depth > topoInfo.MaxDepth {
+			return nil, fmt.Errorf("depth %d out of range [%d, %d] for %s", depth, topoInfo.MinDepth, topoInfo.MaxDepth, topology)
+		}
+
+		if topology == TopologyCube3D {
+			poly, cubeEdges := NewCube3DGraph(width, height, depth)
+
+			var (
+				initialOpen   []bool
+				initialStates []CellState
+				steps         []Step
+				zones         []ZoneInfo
+				cellZones     []int
+				chaosLayout   string
+				err           error
+			)
+			if algoID == "chaos" {
+				initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+			} else {
+				initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
+			}
+			if err != nil {
+				return nil, err
+			}
+
+			finalOpen := poly.SnapshotOpen()
+			for i := range cubeEdges {
+				cubeEdges[i].Open = finalOpen[i]
+			}
+
+			initialWalls := Walls3DFromOpen(width, height, depth, cubeEdges, initialOpen)
+			finalWalls := Walls3DFromOpen(width, height, depth, cubeEdges, finalOpen)
+
+			startCell := 0
+			cellDists, goalCell, maxDist := ComputePolyDistances(poly, startCell)
+			optCells := SolvePolyBFS(poly, startCell, goalCell)
+
+			return &GenerationResult{
+				Topology:    TopologyCube3D,
+				Algorithm:   gen.Info(),
+				Width:       width,
+				Height:      height,
+				Depth:       depth,
+				Seed:        seed,
+				Steps:       steps,
+				Start:       Coord{X: 0, Y: 0},
+				Goal:        Coord{X: goalCell, Y: 0},
+				MaxDistance: maxDist,
+				DeadEnds:    poly.DeadEndCount(),
+				ChaosLayout: chaosLayout,
+				Zones:       zones,
+				CellZones:   cellZones,
+				Cube3D: &Cube3DData{
+					Width:         width,
+					Height:        height,
+					Depth:         depth,
+					InitialWalls:  initialWalls,
+					FinalWalls:    finalWalls,
+					InitialStates: initialStates,
+					Edges:         cubeEdges,
+					StartCell:     startCell,
+					GoalCell:      goalCell,
+					OptimalCells:  optCells,
+					CellDistances: cellDists,
+				},
+			}, nil
+		}
+
+		base := NewBasePoly2D(topoInfo.BaseShape, width, height)
+		poly, basePoly, prismEdges := NewPolyPrism3DGraph(base, depth)
+
+		var (
+			initialOpen   []bool
+			initialStates []CellState
+			steps         []Step
+			zones         []ZoneInfo
+			cellZones     []int
+			chaosLayout   string
+			err           error
+		)
+		if algoID == "chaos" {
+			initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+		} else {
+			initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		finalOpen := poly.SnapshotOpen()
+		for i := range prismEdges {
+			prismEdges[i].Open = finalOpen[i]
+		}
+
+		startCell := 0
+		cellDists, goalCell, maxDist := ComputePolyDistances(poly, startCell)
+		optCells := SolvePolyBFS(poly, startCell, goalCell)
+
+		return &GenerationResult{
+			Topology:    topology,
+			Algorithm:   gen.Info(),
+			Width:       width,
+			Height:      height,
+			Depth:       depth,
+			Seed:        seed,
+			Steps:       steps,
+			Start:       Coord{X: 0, Y: 0},
+			Goal:        Coord{X: goalCell, Y: 0},
+			MaxDistance: maxDist,
+			DeadEnds:    poly.DeadEndCount(),
+			ChaosLayout: chaosLayout,
+			Zones:       zones,
+			CellZones:   cellZones,
+			Cube3D: &Cube3DData{
+				Width:         width,
+				Height:        height,
+				Depth:         depth,
+				InitialStates: initialStates,
+				StartCell:     startCell,
+				GoalCell:      goalCell,
+				OptimalCells:  optCells,
+				CellDistances: cellDists,
+				BaseShape:     topoInfo.BaseShape,
+				LayerCells:    len(basePoly.Cells),
+				BasePoly:      basePoly,
+				PrismEdges:    prismEdges,
+				InitialOpen:   initialOpen,
+			},
+		}, nil
+	}
+
+	if Is4DTopology(topology) {
+		depth := topoInfo.DefaultDepth
+		sizeT := topoInfo.DefaultSizeT
+		if opts != nil {
+			if opts.Depth != 0 {
+				depth = opts.Depth
+			}
+			if opts.SizeT != 0 {
+				sizeT = opts.SizeT
+			}
+		}
+		if depth < topoInfo.MinDepth || depth > topoInfo.MaxDepth {
+			return nil, fmt.Errorf("depth %d out of range [%d, %d] for %s", depth, topoInfo.MinDepth, topoInfo.MaxDepth, topology)
+		}
+		if sizeT < topoInfo.MinSizeT || sizeT > topoInfo.MaxSizeT {
+			return nil, fmt.Errorf("sizeT %d out of range [%d, %d] for %s", sizeT, topoInfo.MinSizeT, topoInfo.MaxSizeT, topology)
+		}
+
+		if topology == TopologyHyper4D {
+			poly, hyperEdges := NewHypercube4DGraph(width, height, depth, sizeT)
+
+			var (
+				initialOpen   []bool
+				initialStates []CellState
+				steps         []Step
+				zones         []ZoneInfo
+				cellZones     []int
+				chaosLayout   string
+				err           error
+			)
+			if algoID == "chaos" {
+				initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+			} else {
+				initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
+			}
+			if err != nil {
+				return nil, err
+			}
+
+			finalOpen := poly.SnapshotOpen()
+			for i := range hyperEdges {
+				hyperEdges[i].Open = finalOpen[i]
+			}
+
+			initialWalls := Walls4DFromOpen(width, height, depth, sizeT, hyperEdges, initialOpen)
+			finalWalls := Walls4DFromOpen(width, height, depth, sizeT, hyperEdges, finalOpen)
+
+			startCell := 0
+			cellDists, goalCell, maxDist := ComputePolyDistances(poly, startCell)
+			optCells := SolvePolyBFS(poly, startCell, goalCell)
+
+			return &GenerationResult{
+				Topology:    TopologyHyper4D,
+				Algorithm:   gen.Info(),
+				Width:       width,
+				Height:      height,
+				Depth:       depth,
+				SizeT:       sizeT,
+				Seed:        seed,
+				Steps:       steps,
+				Start:       Coord{X: 0, Y: 0},
+				Goal:        Coord{X: goalCell, Y: 0},
+				MaxDistance: maxDist,
+				DeadEnds:    poly.DeadEndCount(),
+				ChaosLayout: chaosLayout,
+				Zones:       zones,
+				CellZones:   cellZones,
+				Hyper4D: &Hyper4DData{
+					Width:         width,
+					Height:        height,
+					Depth:         depth,
+					SizeT:         sizeT,
+					InitialWalls:  initialWalls,
+					FinalWalls:    finalWalls,
+					InitialStates: initialStates,
+					Edges:         hyperEdges,
+					StartCell:     startCell,
+					GoalCell:      goalCell,
+					OptimalCells:  optCells,
+					CellDistances: cellDists,
+				},
+			}, nil
+		}
+
+		base := NewBasePoly2D(topoInfo.BaseShape, width, height)
+		poly, basePoly, prismEdges := NewPolyPrism4DGraph(base, depth, sizeT)
+
+		var (
+			initialOpen   []bool
+			initialStates []CellState
+			steps         []Step
+			zones         []ZoneInfo
+			cellZones     []int
+			chaosLayout   string
+			err           error
+		)
+		if algoID == "chaos" {
+			initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+		} else {
+			initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		finalOpen := poly.SnapshotOpen()
+		for i := range prismEdges {
+			prismEdges[i].Open = finalOpen[i]
+		}
+
+		startCell := 0
+		cellDists, goalCell, maxDist := ComputePolyDistances(poly, startCell)
+		optCells := SolvePolyBFS(poly, startCell, goalCell)
+
+		return &GenerationResult{
+			Topology:    topology,
+			Algorithm:   gen.Info(),
+			Width:       width,
+			Height:      height,
+			Depth:       depth,
+			SizeT:       sizeT,
+			Seed:        seed,
+			Steps:       steps,
+			Start:       Coord{X: 0, Y: 0},
+			Goal:        Coord{X: goalCell, Y: 0},
+			MaxDistance: maxDist,
+			DeadEnds:    poly.DeadEndCount(),
+			ChaosLayout: chaosLayout,
+			Zones:       zones,
+			CellZones:   cellZones,
+			Hyper4D: &Hyper4DData{
+				Width:         width,
+				Height:        height,
+				Depth:         depth,
+				SizeT:         sizeT,
+				InitialStates: initialStates,
+				StartCell:     startCell,
+				GoalCell:      goalCell,
+				OptimalCells:  optCells,
+				CellDistances: cellDists,
+				BaseShape:     topoInfo.BaseShape,
+				LayerCells:    len(basePoly.Cells),
+				BasePoly:      basePoly,
+				PrismEdges:    prismEdges,
+				InitialOpen:   initialOpen,
+			},
+		}, nil
 	}
 
 	var poly *PolyGraph
@@ -176,7 +487,20 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 		poly = NewPolarGraph(width)
 	}
 
-	initialOpen, initialStates, steps, err := runPolyAlgorithm(algoID, poly, rng)
+	var (
+		initialOpen   []bool
+		initialStates []CellState
+		steps         []Step
+		zones         []ZoneInfo
+		cellZones     []int
+		chaosLayout   string
+		err           error
+	)
+	if algoID == "chaos" {
+		initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+	} else {
+		initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +520,9 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 		Goal:        Coord{X: goalCell, Y: 0},
 		MaxDistance: maxDist,
 		DeadEnds:    poly.DeadEndCount(),
+		ChaosLayout: chaosLayout,
+		Zones:       zones,
+		CellZones:   cellZones,
 		Poly: &PolyMazeData{
 			BoundsWidth:   poly.BoundsWidth,
 			BoundsHeight:  poly.BoundsHeight,
@@ -209,6 +536,12 @@ func (r *Registry) GenerateWithTopology(topology, algoID string, width, height i
 			CellDistances: cellDists,
 		},
 	}, nil
+}
+
+// GenerateWithOptions runs a built-in algorithm on a chosen topology with optional
+// algorithm-specific settings using DefaultRegistry.
+func GenerateWithOptions(topology, algoID string, width, height int, seed uint64, opts *GenerateOptions) (*GenerationResult, error) {
+	return DefaultRegistry.GenerateWithOptions(topology, algoID, width, height, seed, opts)
 }
 
 // GenerateWithTopology runs a built-in algorithm on a chosen topology using DefaultRegistry.

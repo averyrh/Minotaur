@@ -230,6 +230,29 @@ func (g *Grid) Neighbors(c Coord) []NeighborEdge {
 	return edges
 }
 
+// NeighborsInto writes all in-bounds cardinal neighbors of c into buf without
+// heap allocation and returns the number of neighbors written (2..4).
+func (g *Grid) NeighborsInto(c Coord, buf *[4]NeighborEdge) int {
+	n := 0
+	if c.Y > 0 {
+		buf[n] = NeighborEdge{Coord: Coord{X: c.X, Y: c.Y - 1}, Dir: North}
+		n++
+	}
+	if c.X+1 < g.Width {
+		buf[n] = NeighborEdge{Coord: Coord{X: c.X + 1, Y: c.Y}, Dir: East}
+		n++
+	}
+	if c.Y+1 < g.Height {
+		buf[n] = NeighborEdge{Coord: Coord{X: c.X, Y: c.Y + 1}, Dir: South}
+		n++
+	}
+	if c.X > 0 {
+		buf[n] = NeighborEdge{Coord: Coord{X: c.X - 1, Y: c.Y}, Dir: West}
+		n++
+	}
+	return n
+}
+
 // Carve symmetrically removes the wall between c and its neighbor in direction d.
 // It refuses to carve out-of-bounds edges so the outer border remains sealed.
 func (g *Grid) Carve(c Coord, d Direction) (Coord, bool) {

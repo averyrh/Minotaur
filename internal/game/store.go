@@ -3,6 +3,7 @@ package game
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"sync"
 
 	"minotaur/internal/maze"
@@ -33,7 +34,13 @@ func NewStore(maxSize int) *Store {
 
 // Create registers a new Session for res, evicting the oldest entry if full.
 func (s *Store) Create(res *maze.GenerationResult) (*Session, error) {
-	id := generateID()
+	if res == nil {
+		return nil, errors.New("generation result cannot be nil")
+	}
+	id, err := generateID()
+	if err != nil {
+		return nil, err
+	}
 	sess, err := NewSession(id, res)
 	if err != nil {
 		return nil, err
@@ -42,9 +49,25 @@ func (s *Store) Create(res *maze.GenerationResult) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	for attempts := 0; attempts < 5; attempts++ {
+		if _, exists := s.sessions[id]; !exists {
+			break
+		}
+		id, err = generateID()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, exists := s.sessions[id]; exists {
+		return nil, errors.New("failed to generate unique session ID")
+	}
+	sess.ID = id
+
 	for len(s.order) >= s.maxSize {
 		oldest := s.order[0]
-		s.order = s.order[1:]
+		copy(s.order, s.order[1:])
+		s.order[len(s.order)-1] = ""
+		s.order = s.order[:len(s.order)-1]
 		delete(s.sessions, oldest)
 	}
 	s.order = append(s.order, id)
@@ -60,8 +83,10 @@ func (s *Store) Get(id string) (*Session, bool) {
 	return sess, ok
 }
 
-func generateID() string {
+func generateID() (string, error) {
 	var buf [8]byte
-	_, _ = rand.Read(buf[:])
-	return hex.EncodeToString(buf[:])
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf[:]), nil
 }

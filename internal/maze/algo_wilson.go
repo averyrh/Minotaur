@@ -99,16 +99,25 @@ func (WilsonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uin
 	// of steps: always emit every loop-erase and carve step, while sampling pure walk frames.
 	const maxWalkTraceSteps = 5000
 
+	walkIndex := make([]int, total)
+	for i := range walkIndex {
+		walkIndex[i] = -1
+	}
+	walkPath := make([]Coord, 0, 64)
+	var nbrBuf [4]NeighborEdge
+
 	for _, start := range candidates {
 		if remaining == 0 {
 			break
 		}
-		if visited[grid.Index(start)] {
+		startIdx := grid.Index(start)
+		if visited[startIdx] {
 			continue
 		}
 
-		walkPath := []Coord{start}
-		walkIndex := map[Coord]int{start: 0}
+		walkPath = walkPath[:0]
+		walkPath = append(walkPath, start)
+		walkIndex[startIdx] = 0
 
 		rec.Record(Step{
 			Kind:    StepWalk,
@@ -119,12 +128,16 @@ func (WilsonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uin
 
 		for {
 			cur := walkPath[len(walkPath)-1]
-			neighbors := grid.Neighbors(cur)
-			chosen := neighbors[rng.IntN(len(neighbors))]
+			nNbr := grid.NeighborsInto(cur, &nbrBuf)
+			chosen := nbrBuf[rng.IntN(nNbr)]
 			next := chosen.Coord
+			nextIdx := grid.Index(next)
 
 			// Case 1: The walk connected to the existing maze tree!
-			if visited[grid.Index(next)] {
+			if visited[nextIdx] {
+				for _, c := range walkPath {
+					walkIndex[grid.Index(c)] = -1
+				}
 				// Append next temporarily so we can iterate consecutive pairs easily.
 				walkPath = append(walkPath, next)
 				for i := 0; i < len(walkPath)-1; i++ {
@@ -161,12 +174,12 @@ func (WilsonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uin
 			}
 
 			// Case 2: Self-intersection! Erase everything strictly after idx.
-			if idx, inWalk := walkIndex[next]; inWalk {
+			if idx := walkIndex[nextIdx]; idx != -1 {
 				erased := make([]Coord, len(walkPath)-(idx+1))
 				copy(erased, walkPath[idx+1:])
 				marks := make([]CellMark, len(erased))
 				for i, c := range erased {
-					delete(walkIndex, c)
+					walkIndex[grid.Index(c)] = -1
 					marks[i] = Mark(c, StateUnvisited)
 				}
 				walkPath = walkPath[:idx+1]
@@ -182,7 +195,7 @@ func (WilsonGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []uin
 			}
 
 			// Case 3: Extend the walk into a fresh unvisited cell.
-			walkIndex[next] = len(walkPath)
+			walkIndex[nextIdx] = len(walkPath)
 			walkPath = append(walkPath, next)
 
 			if rec.Len() < maxWalkTraceSteps || len(walkPath)%4 == 0 {

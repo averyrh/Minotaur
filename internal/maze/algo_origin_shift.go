@@ -84,9 +84,10 @@ func (OriginShiftGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, 
 		Active:  Ptr(origin),
 	})
 
+	var nbrBuf [4]NeighborEdge
 	for step := 1; step <= iterations; step++ {
-		nbrs := grid.Neighbors(origin)
-		chosen := nbrs[rng.IntN(len(nbrs))]
+		nNbr := grid.NeighborsInto(origin, &nbrBuf)
+		chosen := nbrBuf[rng.IntN(nNbr)]
 		next := chosen.Coord
 		oldOriginIdx := grid.Index(origin)
 		nextIdx := grid.Index(next)

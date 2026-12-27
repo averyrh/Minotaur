@@ -176,6 +176,7 @@ func (s *Session) tryCollectGridPotionLocked(pos maze.Coord) bool {
 		gained := min(s.player.MaxHP-s.player.HP, p.Heal)
 		s.player.HP += gained
 		p.Collected = true
+		s.player.PotionsCollected++
 		s.appendEventLocked(fmt.Sprintf("Drank health potion (+%d HP → %d/%d)!", gained, s.player.HP, s.player.MaxHP))
 		return true
 	}
@@ -265,6 +266,7 @@ func (s *Session) tryCollectPolyPotionLocked(cellID int) bool {
 		gained := min(s.player.MaxHP-s.player.HP, p.Heal)
 		s.player.HP += gained
 		p.Collected = true
+		s.player.PotionsCollected++
 		s.appendEventLocked(fmt.Sprintf("Drank health potion (+%d HP → %d/%d)!", gained, s.player.HP, s.player.MaxHP))
 		return true
 	}
