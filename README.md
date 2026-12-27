@@ -10,8 +10,7 @@ Explore classic and novel 2D mazes across Square, Hexagonal, Cairo Pentagonal, T
 
 <!-- Add your 2D screenshot below (e.g. place it at docs/screenshots/2d-maze.png and uncomment the line) -->
 <!-- ![2D Maze Generation](docs/screenshots/2d-maze.png) -->
-<img width="3840" height="2062" alt="Screenshot 2026-12-27 122113" src="https://github.com/user-attachments/assets/bc10222a-ca49-48a5-82b3-319fc4ed9f64" />
-
+<img width="3840" height="2060" alt="Screenshot 2026-12-27 121816" src="https://github.com/user-attachments/assets/68c4595c-0607-4023-a5f9-f60687d34e59" />
 
 ### 3D Maze Generation
 
@@ -21,7 +20,6 @@ Navigate extruded 3D cubic lattices and polygonal prisms with interactive orbit 
 <!-- ![3D Maze Generation](docs/screenshots/3d-maze.png) -->
 <img width="3840" height="2058" alt="Screenshot 2026-12-27 122139" src="https://github.com/user-attachments/assets/7fa85bfc-ebe9-4083-9ecf-72e31261e304" />
 
-
 ### 4D Maze Generation
 
 Traverse 4D hypercubes (tesseracts) and spacetime hyperprisms with **Time Morph** (continuous Past/Future slider and auto-sweep), **Time Gallery**, **Tesseract** projection, and 4D hyperplane rotations (`XYZ`, `TYZ`, `XTZ`, `XYT`).
@@ -29,7 +27,6 @@ Traverse 4D hypercubes (tesseracts) and spacetime hyperprisms with **Time Morph*
 <!-- Add your 4D screenshot below (e.g. place it at docs/screenshots/4d-maze.png and uncomment the line) -->
 <!-- ![4D Maze Generation](docs/screenshots/4d-maze.png) -->
 <img width="3840" height="2066" alt="4D_" src="https://github.com/user-attachments/assets/93c529e9-8a7b-432d-875e-e61ff77c9b99" />
-
 
 ## Quick Start
 
