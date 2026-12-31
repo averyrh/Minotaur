@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"minotaur/internal/noisefx"
 )
 
 func partitionPolyVoronoi(g *PolyGraph, targetZones int, rng *rand.Rand) ([]int, []int) {
@@ -859,17 +861,13 @@ func chaosPolyOriginShift(g *PolyGraph, owner []int, zoneID int, cells []int, ta
 }
 
 func chaosPolyNoiseMST(g *PolyGraph, owner []int, zoneID int, cells []int, tag string, rec *StepRecorder, rng *rand.Rand) {
-	noise := newNoise2D(rng)
-	var n3 *noise3D
-	var n4 *noise4D
+	noiseSeed := rng.Uint64()
 	scaleZ := 1.0
 	scaleT := 1.0
 	if g.Is4D {
-		n4 = newNoise4D(rng)
 		scaleZ = 5.0 / math.Max(1, g.BoundsDepth)
 		scaleT = 5.0 / math.Max(1, g.BoundsT)
 	} else if g.Is3D {
-		n3 = newNoise3D(rng)
 		scaleZ = 5.0 / math.Max(1, g.BoundsDepth)
 	}
 	localIdx := make(map[int]int, len(cells))
@@ -898,12 +896,12 @@ func chaosPolyNoiseMST(g *PolyGraph, owner []int, zoneID int, cells []int, tag s
 			if g.Is4D {
 				mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
 				mt := (g.CenterT[e.A] + g.CenterT[e.B]) * 0.5 * scaleT
-				elev = n4.fbm(mx, my, mz, mt)
+				elev = noisefx.FBM4D(noisefx.Point4D{X: mx, Y: my, Z: mz, T: mt}, 2, noiseSeed)
 			} else if g.Is3D {
 				mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
-				elev = n3.fbm(mx, my, mz)
+				elev = noisefx.FBM3D(mx, my, mz, 2, noiseSeed)
 			} else {
-				elev = noise.fbm(mx, my)
+				elev = noisefx.FBM2D(mx, my, 2, noiseSeed)
 			}
 			edges = append(edges, wEdge{eid: eid, weight: elev + 0.04*rng.Float64()})
 		}

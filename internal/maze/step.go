@@ -85,20 +85,43 @@ type Step struct {
 // AlgorithmInfo holds human-readable educational metadata displayed in the UI
 // so readers can compare how algorithms work and what visual biases they produce.
 type AlgorithmInfo struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Category        string `json:"category"`
-	Summary         string `json:"summary"`
-	HowItWorks      string `json:"howItWorks"`
-	BiasAndTexture  string `json:"biasAndTexture"`
-	TimeComplexity  string `json:"timeComplexity"`
-	SpaceComplexity string `json:"spaceComplexity"`
-	StartsOpen      bool   `json:"startsOpen"`
-	GridOnly        bool   `json:"gridOnly,omitempty"`
-	Imperfect       bool   `json:"imperfect,omitempty"`
-	Weave           bool   `json:"weave,omitempty"`
-	Chaos           bool   `json:"chaos,omitempty"`
-	ChaosScope      string `json:"chaosScope,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Category            string   `json:"category"`
+	PersonalityTag      string   `json:"personalityTag,omitempty"`
+	RecommendedTopology string   `json:"recommendedTopology,omitempty"`
+	Summary             string   `json:"summary"`
+	HowItWorks          string   `json:"howItWorks"`
+	BiasAndTexture      string   `json:"biasAndTexture"`
+	TimeComplexity      string   `json:"timeComplexity"`
+	SpaceComplexity     string   `json:"spaceComplexity"`
+	StartsOpen          bool     `json:"startsOpen"`
+	GridOnly            bool     `json:"gridOnly,omitempty"`
+	Imperfect           bool     `json:"imperfect,omitempty"`
+	Weave               bool     `json:"weave,omitempty"`
+	Chaos               bool     `json:"chaos,omitempty"`
+	ChaosScope          string   `json:"chaosScope,omitempty"`
+	MinDimension        int      `json:"minDimension,omitempty"`
+	AllowedTopologies   []string `json:"allowedTopologies,omitempty"`
+}
+
+// SupportsTopology reports whether this algorithm can generate mazes on topo.
+func (a AlgorithmInfo) SupportsTopology(topo TopologyInfo) bool {
+	if a.GridOnly {
+		return topo.ID == TopologySquare
+	}
+	if a.MinDimension > 0 && topo.Dimension < a.MinDimension {
+		return false
+	}
+	if len(a.AllowedTopologies) > 0 {
+		for _, id := range a.AllowedTopologies {
+			if id == topo.ID {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 // ZoneInfo describes one regional partition inside a multi-algorithm maze (e.g., Chaos).

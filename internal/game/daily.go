@@ -28,6 +28,7 @@ type PuzzleSpec struct {
 	WaystoneCount  int                `json:"waystoneCount,omitempty"`
 	FogRadius      int                `json:"fogRadius,omitempty"`
 	AllowUndo      bool               `json:"allowUndo,omitempty"`
+	Mutators       []string           `json:"mutators,omitempty"`
 }
 
 // StudyChapter groups four related guided puzzles.
@@ -86,6 +87,11 @@ var dailyPool = []dailyCandidate{
 	{topology: maze.TopologyCube3D, algo: "prim", width: 4, height: 4, depth: 4, label: "Branching Cube"},
 	{topology: maze.TopologyHex3D, algo: "prim", width: 4, height: 3, depth: 3, label: "Honeycomb Tower"},
 	{topology: maze.TopologyPolar3D, algo: "kruskal", width: 4, height: 4, depth: 3, label: "Cylindrical Tower"},
+	{topology: maze.TopologyCube3D, algo: "knotted_corridor", width: 4, height: 4, depth: 4, label: "Knotted Cube"},
+	{topology: maze.TopologyHex3D, algo: "knotted_corridor", width: 4, height: 3, depth: 3, label: "Knotted Honeycomb"},
+	{topology: maze.TopologyHyper4D, algo: "honeycomb_24cell", width: 3, height: 3, depth: 3, sizeT: 3, label: "24-Cell Hypercube"},
+	{topology: maze.TopologyHyper4D, algo: "hopf_fibration", width: 3, height: 3, depth: 3, sizeT: 3, label: "Hopf Tesseract"},
+	{topology: maze.TopologyHyper4D, algo: "klein_bottle", width: 3, height: 3, depth: 3, sizeT: 3, label: "Klein Spacetime"},
 }
 
 // DailyConfig returns the deterministic Daily Labyrinth PuzzleSpec for dateStr
@@ -118,9 +124,24 @@ func DailyConfig(dateStr string) (PuzzleSpec, error) {
 	}
 	if modRoll == 3 || modRoll == 4 {
 		fogRadius = 3
-		if maze.Is3DTopology(pick.topology) {
+		if maze.Is3DTopology(pick.topology) || maze.Is4DTopology(pick.topology) {
 			fogRadius = 2
 		}
+	}
+
+	var mutators []string
+	mutRoll := (seed >> 24) % 10
+	switch {
+	case mutRoll == 0 && fogRadius > 0 && waystones > 0:
+		mutators = []string{MutatorPrismEchoes}
+	case mutRoll == 1 && pick.algo != "weave":
+		mutators = []string{MutatorLivingLabyrinth}
+	case mutRoll == 2 && pick.algo != "weave":
+		mutators = []string{MutatorCrumblingThread}
+	case mutRoll == 3:
+		mutators = []string{MutatorBlindCompass}
+	case mutRoll == 4 && waystones > 0:
+		mutators = []string{MutatorBlindCompass}
 	}
 
 	title := "Daily Labyrinth · " + dateStr
@@ -130,6 +151,9 @@ func DailyConfig(dateStr string) (PuzzleSpec, error) {
 	}
 	if fogRadius > 0 {
 		desc += fmt.Sprintf(" · Lantern radius %d", fogRadius)
+	}
+	if len(mutators) > 0 {
+		desc += fmt.Sprintf(" · %s", mutators[0])
 	}
 
 	return PuzzleSpec{
@@ -150,6 +174,7 @@ func DailyConfig(dateStr string) (PuzzleSpec, error) {
 		WaystoneCount:  waystones,
 		FogRadius:      fogRadius,
 		AllowUndo:      true,
+		Mutators:       mutators,
 	}, nil
 }
 

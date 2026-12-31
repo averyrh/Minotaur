@@ -3,7 +3,6 @@
 package web
 
 import (
-	"compress/gzip"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,12 +10,10 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"net/http"
-	"path"
-	"strconv"
 	"strings"
-	"sync"
 
 	"minotaur/internal/game"
+	"minotaur/internal/gzipmw"
 	"minotaur/internal/maze"
 )
 
@@ -28,6 +25,7 @@ type Server struct {
 	registry *maze.Registry
 	store    *game.Store
 	mux      *http.ServeMux
+	handler  http.Handler
 }
 
 // NewServer creates a Server configured with all API and static asset routes.
@@ -45,6 +43,7 @@ func NewServer(registry *maze.Registry, store *game.Store) *Server {
 		mux:      http.NewServeMux(),
 	}
 	s.routes()
+	s.handler = gzipmw.Middleware(s.mux)
 	return s
 }
 
@@ -58,130 +57,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 
-	if shouldGzip(r, isAPI) {
-		w.Header().Add("Vary", "Accept-Encoding")
-		gw := gzipWriterPool.Get().(*gzip.Writer)
-		gw.Reset(w)
-		grw := &gzipResponseWriter{ResponseWriter: w, gw: gw}
-		defer func() {
-			if grw.compress {
-				_ = gw.Close()
-			}
-			gw.Reset(io.Discard)
-			gzipWriterPool.Put(gw)
-		}()
-		s.mux.ServeHTTP(grw, r)
-		return
-	}
-
-	s.mux.ServeHTTP(w, r)
-}
-
-var gzipWriterPool = sync.Pool{
-	New: func() any {
-		gw, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-		return gw
-	},
-}
-
-type gzipResponseWriter struct {
-	http.ResponseWriter
-	gw         *gzip.Writer
-	headerSent bool
-	compress   bool
-	wroteBody  bool
-}
-
-func (g *gzipResponseWriter) initCompression(statusCode int) {
-	if g.headerSent {
-		return
-	}
-	g.headerSent = true
-	h := g.ResponseWriter.Header()
-	if statusCode == http.StatusNoContent || statusCode == http.StatusNotModified || h.Get("Content-Encoding") != "" {
-		g.compress = false
-		return
-	}
-	g.compress = true
-	h.Del("Content-Length")
-	h.Set("Content-Encoding", "gzip")
-}
-
-func (g *gzipResponseWriter) WriteHeader(statusCode int) {
-	g.initCompression(statusCode)
-	g.ResponseWriter.WriteHeader(statusCode)
-}
-
-func (g *gzipResponseWriter) Write(p []byte) (int, error) {
-	if !g.headerSent {
-		g.WriteHeader(http.StatusOK)
-	}
-	if !g.compress {
-		return g.ResponseWriter.Write(p)
-	}
-	g.wroteBody = true
-	return g.gw.Write(p)
-}
-
-func (g *gzipResponseWriter) Flush() {
-	if g.compress && g.wroteBody {
-		_ = g.gw.Flush()
-	}
-	if fl, ok := g.ResponseWriter.(http.Flusher); ok {
-		fl.Flush()
-	}
-}
-
-func shouldGzip(r *http.Request, isAPI bool) bool {
-	if r.Method == http.MethodHead {
-		return false
-	}
-	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
-		return false
-	}
-	if isAPI {
-		return true
-	}
-	ext := strings.ToLower(path.Ext(r.URL.Path))
-	switch ext {
-	case "", ".html", ".htm", ".js", ".mjs", ".css", ".svg", ".json", ".txt", ".xml":
-		return true
-	default:
-		return false
-	}
-}
-
-func acceptsGzip(header string) bool {
-	if header == "" {
-		return false
-	}
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		segments := strings.Split(part, ";")
-		enc := strings.ToLower(strings.TrimSpace(segments[0]))
-		if enc != "gzip" && enc != "*" {
-			continue
-		}
-		q := 1.0
-		for _, param := range segments[1:] {
-			param = strings.TrimSpace(param)
-			if strings.HasPrefix(strings.ToLower(param), "q=") {
-				if parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64); err == nil {
-					q = parsed
-				}
-			}
-		}
-		if q > 0 {
-			return true
-		}
-		if enc == "gzip" && q == 0 {
-			return false
-		}
-	}
-	return false
+	s.handler.ServeHTTP(w, r)
 }
 
 func (s *Server) routes() {
@@ -198,6 +74,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/topologies", s.handleListTopologies)
 	s.mux.HandleFunc("GET /api/algorithms", s.handleListAlgorithms)
+	s.mux.HandleFunc("GET /api/codex", s.handleGetCodex)
 	s.mux.HandleFunc("GET /api/daily", s.handleGetDaily)
 	s.mux.HandleFunc("GET /api/studies", s.handleGetStudies)
 	s.mux.HandleFunc("POST /api/mazes", s.handleCreateMaze)
@@ -208,6 +85,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/sessions/{id}/hint", s.handleHint)
 	s.mux.HandleFunc("POST /api/sessions/{id}/undo", s.handleUndo)
 	s.mux.HandleFunc("POST /api/sessions/{id}/timeout", s.handleTimeout)
+}
+
+func (s *Server) handleGetCodex(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, maze.ListCodex())
 }
 
 func (s *Server) handleGetDaily(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +189,7 @@ func (s *Server) handleCreateMaze(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var genOpts *maze.GenerateOptions
-	if req.Chaos != nil || req.Depth > 0 || req.SizeT > 0 {
+	if req.Chaos != nil || req.Depth != 0 || req.SizeT != 0 {
 		genOpts = &maze.GenerateOptions{Depth: req.Depth, SizeT: req.SizeT, Chaos: req.Chaos}
 	}
 

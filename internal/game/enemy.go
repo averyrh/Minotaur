@@ -25,9 +25,10 @@ const (
 type EnemyKind string
 
 const (
-	EnemyScout   EnemyKind = "scout"   // Fast crimson square: moderate HP, chases 2-of-3 turns.
-	EnemyBrute   EnemyKind = "brute"   // Larger purple square: high HP/ATK, moves every 2nd turn.
-	EnemyStalker EnemyKind = "stalker" // Rose+gold square: long vision, relentless 3-of-4 pursuit.
+	EnemyScout    EnemyKind = "scout"    // Fast crimson square: moderate HP, chases 2-of-3 turns.
+	EnemyBrute    EnemyKind = "brute"    // Larger purple square: high HP/ATK, moves every 2nd turn.
+	EnemyStalker  EnemyKind = "stalker"  // Rose+gold square: long vision, relentless 3-of-4 pursuit.
+	EnemyGuardian EnemyKind = "guardian" // Boss near Goal: telegraphs a charge strike, drops a guaranteed potion.
 )
 
 // displayName returns a human-readable label for narration messages.
@@ -37,6 +38,8 @@ func (k EnemyKind) displayName() string {
 		return "Brute"
 	case EnemyStalker:
 		return "Stalker"
+	case EnemyGuardian:
+		return "Minotaur Guardian"
 	default:
 		return "Scout"
 	}
@@ -57,6 +60,8 @@ func profileForKind(kind EnemyKind) enemyProfile {
 		return enemyProfile{hp: 9, attack: 3, xpReward: 4, visionWide: 7, visionTight: 4}
 	case EnemyStalker:
 		return enemyProfile{hp: 7, attack: 3, xpReward: 5, visionWide: 12, visionTight: 7}
+	case EnemyGuardian:
+		return enemyProfile{hp: 15, attack: 4, xpReward: 10, visionWide: 10, visionTight: 6}
 	default:
 		return enemyProfile{hp: 5, attack: 2, xpReward: 2, visionWide: 8, visionTight: 5}
 	}
@@ -93,22 +98,33 @@ type SpawnOptions struct {
 	WaystoneCount  int       `json:"waystoneCount,omitempty"`
 	FogRadius      int       `json:"fogRadius,omitempty"`
 	AllowUndo      bool      `json:"allowUndo,omitempty"`
+	Mutators       []string  `json:"mutators,omitempty"`
+	ForceGuardian  bool      `json:"forceGuardian,omitempty"`
+	CarryLevel     int       `json:"carryLevel,omitempty"`
+	CarryHP        int       `json:"carryHp,omitempty"`
+	CarryMaxHP     int       `json:"carryMaxHp,omitempty"`
+	CarryXP        int       `json:"carryXp,omitempty"`
+	CarryXPToNext  int       `json:"carryXpToNext,omitempty"`
+	CarryAttack    int       `json:"carryAttack,omitempty"`
 }
 
 // Enemy represents a patrolling/pursuing square enemy inside the play grid.
 type Enemy struct {
-	ID       int        `json:"id"`
-	Kind     EnemyKind  `json:"kind"`
-	Pos      maze.Coord `json:"pos"`
-	Cell     int        `json:"cell"`
-	HP       int        `json:"hp"`
-	MaxHP    int        `json:"maxHp"`
-	Attack   int        `json:"attack"`
-	XPReward int        `json:"xpReward"`
-	Alive    bool       `json:"alive"`
-	Alert    bool       `json:"alert"`
-	prevPos  maze.Coord
-	prevCell int
+	ID               int         `json:"id"`
+	Kind             EnemyKind   `json:"kind"`
+	Pos              maze.Coord  `json:"pos"`
+	Cell             int         `json:"cell"`
+	HP               int         `json:"hp"`
+	MaxHP            int         `json:"maxHp"`
+	Attack           int         `json:"attack"`
+	XPReward         int         `json:"xpReward"`
+	Alive            bool        `json:"alive"`
+	Alert            bool        `json:"alert"`
+	ChargeTelegraph  bool        `json:"chargeTelegraph,omitempty"`
+	ChargeTarget     *maze.Coord `json:"chargeTarget,omitempty"`
+	ChargeTargetCell int         `json:"chargeTargetCell,omitempty"`
+	prevPos          maze.Coord
+	prevCell         int
 }
 
 func (e *Enemy) vision(scale int) int {
@@ -130,6 +146,8 @@ func (e *Enemy) shouldMove(turnCount int) bool {
 		return turnCount%2 == 0
 	case EnemyStalker:
 		return turnCount%4 != 0
+	case EnemyGuardian:
+		return true
 	default: // scout
 		return turnCount%3 != 0
 	}
@@ -433,6 +451,54 @@ func (s *Session) stepEnemiesLocked(skipEnemyID int) {
 
 		dist := playerDists[s.playGrid.Index(e.Pos)]
 		e.Alert = dist >= 0 && dist <= e.vision(scale)
+
+		// Guardian boss charge telegraph / strike cycle when alerted within 3 BFS steps.
+		if e.Kind == EnemyGuardian {
+			if e.Alert && dist >= 0 && dist <= 3 {
+				if !e.ChargeTelegraph {
+					e.ChargeTelegraph = true
+					target := s.player.Pos
+					e.ChargeTarget = &target
+					e.ChargeTargetCell = s.playGrid.Index(target)
+					s.appendEventLocked("The Minotaur Guardian lowers its horns and telegraphs a charge!")
+					continue
+				}
+				// Execute charge strike turn.
+				telegraphed := e.ChargeTarget
+				e.ChargeTelegraph = false
+				e.ChargeTarget = nil
+				e.ChargeTargetCell = 0
+				if telegraphed != nil && s.player.Pos == *telegraphed {
+					bonusDmg := e.Attack + 2
+					if s.player.RPGEnabled {
+						s.player.HP -= bonusDmg
+						if s.player.HP <= 0 {
+							s.player.HP = 0
+							s.player.Defeated = true
+							if !s.startedAt.IsZero() {
+								s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+							}
+							s.player.LastEvent = "Crushed by the Minotaur Guardian's charge! Press Respawn (R)."
+							return
+						}
+						s.appendEventLocked(fmt.Sprintf("Minotaur Guardian charges for %d dmg!", bonusDmg))
+					} else {
+						s.player.Defeated = true
+						if !s.startedAt.IsZero() {
+							s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+						}
+						s.player.LastEvent = "Caught by the Minotaur Guardian's charge! Press Respawn (R)."
+						return
+					}
+					continue
+				}
+				s.appendEventLocked("You sidestepped the Minotaur Guardian's charge!")
+			} else if e.ChargeTelegraph {
+				e.ChargeTelegraph = false
+				e.ChargeTarget = nil
+				e.ChargeTargetCell = 0
+			}
+		}
 
 		if !e.shouldMove(s.turnCount) {
 			continue

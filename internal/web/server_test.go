@@ -33,12 +33,18 @@ func TestServerEndpoints(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `id="chaos-panel"`) || !strings.Contains(rec.Body.String(), `id="overlay-zones"`) || !strings.Contains(rec.Body.String(), `id="zone-legend"`) {
 		t.Fatal("GET / did not include Chaos panel, Algorithm Zones toggle, and zone legend")
 	}
-	for _, marker := range []string{"gen-drawer", "nav-drawer", "stats-modal", "hotkeys-modal", "toast-stack", "stats.js", "sfx.js"} {
+	for _, marker := range []string{
+		"gen-drawer", "nav-drawer", "stats-modal", "hotkeys-modal", "toast-stack",
+		"stats.js", "sfx.js", "screensaver.js", "codex.js", "fx.js", "modal_manager.js",
+		"screensaver-btn", "screensaver-caption", "screensaver-controls", "pref-screensaver-idle",
+		"codex-modal", "cube3d-explode-slider", "hyper4d-explode-slider", "mutator-row", "ss-play-btn", "pref-sfx-volume",
+		"win-fullscreen-btn", "win-icon-fs-enter", "win-icon-fs-exit", "F11",
+	} {
 		if !strings.Contains(rec.Body.String(), marker) {
 			t.Fatalf("GET / missing UI marker %q", marker)
 		}
 	}
-	for _, asset := range []string{"/stats.js", "/sfx.js"} {
+	for _, asset := range []string{"/stats.js", "/sfx.js", "/screensaver.js", "/codex.js", "/fx.js", "/modal_manager.js"} {
 		reqAsset := httptest.NewRequest(http.MethodGet, asset, nil)
 		recAsset := httptest.NewRecorder()
 		srv.ServeHTTP(recAsset, reqAsset)
@@ -46,8 +52,35 @@ func TestServerEndpoints(t *testing.T) {
 			t.Fatalf("GET %s expected 200, got %d", asset, recAsset.Code)
 		}
 	}
+	reqAppJS := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	recAppJS := httptest.NewRecorder()
+	srv.ServeHTTP(recAppJS, reqAppJS)
+	if recAppJS.Code != http.StatusOK || !strings.Contains(recAppJS.Body.String(), "window:toggle-fullscreen") {
+		t.Fatalf("GET /app.js expected 200 with window:toggle-fullscreen, got %d", recAppJS.Code)
+	}
+	reqCSS := httptest.NewRequest(http.MethodGet, "/style.css", nil)
+	recCSS := httptest.NewRecorder()
+	srv.ServeHTTP(recCSS, reqCSS)
+	if recCSS.Code != http.StatusOK || !strings.Contains(recCSS.Body.String(), "is-fullscreen") {
+		t.Fatalf("GET /style.css expected 200 with is-fullscreen, got %d", recCSS.Code)
+	}
 
-	// 2. GET /api/algorithms returns all 20 algorithms.
+	// GET /api/codex returns all 24 algorithm codex entries.
+	reqCodex := httptest.NewRequest(http.MethodGet, "/api/codex", nil)
+	recCodex := httptest.NewRecorder()
+	srv.ServeHTTP(recCodex, reqCodex)
+	if recCodex.Code != http.StatusOK {
+		t.Fatalf("GET /api/codex expected 200, got %d: %s", recCodex.Code, recCodex.Body.String())
+	}
+	var codexEntries []map[string]any
+	if err := json.Unmarshal(recCodex.Body.Bytes(), &codexEntries); err != nil {
+		t.Fatalf("failed to decode /api/codex: %v", err)
+	}
+	if len(codexEntries) != 24 {
+		t.Fatalf("expected 24 codex entries, got %d", len(codexEntries))
+	}
+
+	// 2. GET /api/algorithms returns all 24 algorithms.
 	req = httptest.NewRequest(http.MethodGet, "/api/algorithms", nil)
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -58,8 +91,8 @@ func TestServerEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &algos); err != nil {
 		t.Fatal(err)
 	}
-	if len(algos) != 20 {
-		t.Fatalf("expected 20 algorithms, got %d", len(algos))
+	if len(algos) != 24 {
+		t.Fatalf("expected 24 algorithms, got %d", len(algos))
 	}
 
 	// 3. POST /api/mazes creates a reproducible maze session.
@@ -228,9 +261,14 @@ func TestServerEndpoints(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	html := rec.Body.String()
-	for _, marker := range []string{"cube3d.js", "cube3d-toolbar", "cube3d-panel", "maze-info-panel", "win-controls", "hud-play-strip"} {
+	for _, marker := range []string{"cube3d.js", "cube3d-toolbar", "cube3d-panel", "maze-info-panel", "win-controls", "hud-play-strip", `data-view-mode="nowalls"`, `data-view-mode="walls"`, `data-view-mode="exploded"`, "cube3d-wire-opacity", "cube3d-wire-contrast"} {
 		if !strings.Contains(html, marker) {
 			t.Fatalf("GET / missing expected marker %q", marker)
+		}
+	}
+	for _, removed := range []string{`data-view-mode="cutaway"`, `data-view-mode="xray"`, `data-view-mode="slice"`} {
+		if strings.Contains(html, removed) {
+			t.Fatalf("GET / should no longer contain removed marker %q", removed)
 		}
 	}
 	if strings.Contains(html, "hud-center-pill") {
@@ -316,7 +354,7 @@ func TestServerEndpoints(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	html4 := rec.Body.String()
-	for _, marker := range []string{"hyper4d.js", "hyper4d-toolbar", "hyper4d-plane-bar", `data-h4-plane="tyz"`, "hyper4d-morph-bar", `data-h4-mode="morph"`, "hyper4d-panel"} {
+	for _, marker := range []string{"hyper4d.js", "hyper4d-toolbar", "hyper4d-plane-bar", `data-h4-plane="tyz"`, "hyper4d-morph-bar", `data-h4-mode="morph"`, "hyper4d-panel", `data-h4-inner="nowalls"`, `data-h4-inner="walls"`, `data-h4-inner="exploded"`, "hyper4d-wire-opacity"} {
 		if !strings.Contains(html4, marker) {
 			t.Fatalf("GET / missing hyper4d marker %q", marker)
 		}
@@ -732,8 +770,10 @@ func TestExpandedMaxDimensions(t *testing.T) {
 		{"polar_over_max", `{"topology":"polar","algorithm":"dfs","width":17,"height":17,"seed":1}`, http.StatusBadRequest},
 		{"cube3d_max_ok", `{"topology":"cube3d","algorithm":"dfs","width":11,"height":11,"depth":11,"seed":1}`, http.StatusCreated},
 		{"cube3d_over_max", `{"topology":"cube3d","algorithm":"dfs","width":12,"height":12,"depth":12,"seed":1}`, http.StatusBadRequest},
+		{"cube3d_negative_depth", `{"topology":"cube3d","algorithm":"dfs","width":4,"height":4,"depth":-1,"seed":1}`, http.StatusBadRequest},
 		{"hyper4d_max_ok", `{"topology":"hyper4d","algorithm":"dfs","width":6,"height":6,"depth":6,"sizeT":6,"seed":1}`, http.StatusCreated},
 		{"hyper4d_over_max", `{"topology":"hyper4d","algorithm":"dfs","width":7,"height":7,"depth":7,"sizeT":7,"seed":1}`, http.StatusBadRequest},
+		{"hyper4d_negative_sizet", `{"topology":"hyper4d","algorithm":"dfs","width":3,"height":3,"depth":3,"sizeT":-2,"seed":1}`, http.StatusBadRequest},
 	}
 
 	for _, tc := range cases {
@@ -743,6 +783,175 @@ func TestExpandedMaxDimensions(t *testing.T) {
 			srv.ServeHTTP(rec, req)
 			if rec.Code != tc.wantCode {
 				t.Fatalf("POST /api/mazes (%s) expected %d, got %d: %s", tc.name, tc.wantCode, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestExclusive3D4DAlgorithmsAPI(t *testing.T) {
+	srv := NewServer(maze.DefaultRegistry, game.NewStore(32))
+
+	// 1. Verify GET /api/algorithms metadata for all 4 new 3D/4D-exclusive algorithms.
+	req := httptest.NewRequest(http.MethodGet, "/api/algorithms", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/algorithms expected 200, got %d", rec.Code)
+	}
+	var rawAlgos []struct {
+		ID                string   `json:"id"`
+		Name              string   `json:"name"`
+		MinDimension      int      `json:"minDimension"`
+		AllowedTopologies []string `json:"allowedTopologies"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rawAlgos); err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]struct {
+		Name              string
+		MinDimension      int
+		AllowedTopologies []string
+	}, len(rawAlgos))
+	for _, a := range rawAlgos {
+		byID[a.ID] = struct {
+			Name              string
+			MinDimension      int
+			AllowedTopologies []string
+		}{
+			Name:              a.Name,
+			MinDimension:      a.MinDimension,
+			AllowedTopologies: a.AllowedTopologies,
+		}
+	}
+
+	expectedMeta := []struct {
+		id      string
+		minDim  int
+		allowed []string
+	}{
+		{"knotted_corridor", 3, nil},
+		{"honeycomb_24cell", 4, []string{maze.TopologyHyper4D}},
+		{"hopf_fibration", 3, nil},
+		{"klein_bottle", 4, nil},
+	}
+	for _, exp := range expectedMeta {
+		got, ok := byID[exp.id]
+		if !ok {
+			t.Fatalf("GET /api/algorithms missing %q", exp.id)
+		}
+		if got.MinDimension != exp.minDim {
+			t.Fatalf("algorithm %q expected minDimension=%d, got %d", exp.id, exp.minDim, got.MinDimension)
+		}
+		if len(got.AllowedTopologies) != len(exp.allowed) {
+			t.Fatalf("algorithm %q expected allowedTopologies=%v, got %v", exp.id, exp.allowed, got.AllowedTopologies)
+		}
+		for i := range exp.allowed {
+			if got.AllowedTopologies[i] != exp.allowed[i] {
+				t.Fatalf("algorithm %q expected allowedTopologies=%v, got %v", exp.id, exp.allowed, got.AllowedTopologies)
+			}
+		}
+	}
+
+	// 2. Supported pairs return 201, non-empty zones & cellZones, and support spawn + move + move-cell.
+	supportedCases := []struct {
+		name string
+		algo string
+		topo string
+		body string
+	}{
+		{"knotted_corridor_cube3d", "knotted_corridor", maze.TopologyCube3D, `{"topology":"cube3d","algorithm":"knotted_corridor","width":5,"height":5,"depth":5,"seed":9006}`},
+		{"knotted_corridor_hex3d", "knotted_corridor", maze.TopologyHex3D, `{"topology":"hex3d","algorithm":"knotted_corridor","seed":9007}`},
+		{"knotted_corridor_hyper4d", "knotted_corridor", maze.TopologyHyper4D, `{"topology":"hyper4d","algorithm":"knotted_corridor","width":3,"height":3,"depth":3,"sizeT":3,"seed":9008}`},
+		{"honeycomb_24cell_hyper4d", "honeycomb_24cell", maze.TopologyHyper4D, `{"topology":"hyper4d","algorithm":"honeycomb_24cell","width":3,"height":3,"depth":3,"sizeT":3,"seed":9009}`},
+		{"hopf_fibration_cube3d", "hopf_fibration", maze.TopologyCube3D, `{"topology":"cube3d","algorithm":"hopf_fibration","width":4,"height":4,"depth":4,"seed":9010}`},
+		{"hopf_fibration_hex3d", "hopf_fibration", maze.TopologyHex3D, `{"topology":"hex3d","algorithm":"hopf_fibration","seed":9011}`},
+		{"hopf_fibration_hyper4d", "hopf_fibration", maze.TopologyHyper4D, `{"topology":"hyper4d","algorithm":"hopf_fibration","width":3,"height":3,"depth":3,"sizeT":3,"seed":9012}`},
+		{"hopf_fibration_polar4d", "hopf_fibration", maze.TopologyPolar4D, `{"topology":"polar4d","algorithm":"hopf_fibration","seed":9013}`},
+		{"klein_bottle_hyper4d", "klein_bottle", maze.TopologyHyper4D, `{"topology":"hyper4d","algorithm":"klein_bottle","width":3,"height":3,"depth":3,"sizeT":3,"seed":9014}`},
+		{"klein_bottle_polar4d", "klein_bottle", maze.TopologyPolar4D, `{"topology":"polar4d","algorithm":"klein_bottle","seed":9015}`},
+	}
+
+	for _, tc := range supportedCases {
+		t.Run("ok_"+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/mazes", bytes.NewBufferString(tc.body))
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("POST /api/mazes (%s) expected 201, got %d: %s", tc.name, rec.Code, rec.Body.String())
+			}
+			var created createMazeResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+				t.Fatal(err)
+			}
+			if created.SessionID == "" || created.Maze == nil || created.Maze.Algorithm.ID != tc.algo {
+				t.Fatalf("unexpected createMazeResponse for %s: %+v", tc.name, created)
+			}
+			if len(created.Maze.Zones) == 0 || len(created.Maze.CellZones) == 0 {
+				t.Fatalf("%s expected non-empty zones and cellZones, got zones=%d cellZones=%d", tc.name, len(created.Maze.Zones), len(created.Maze.CellZones))
+			}
+
+			// Spawn player.
+			req = httptest.NewRequest(http.MethodPost, "/api/sessions/"+created.SessionID+"/spawn", nil)
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s spawn expected 200, got %d: %s", tc.name, rec.Code, rec.Body.String())
+			}
+
+			// Move by direction.
+			req = httptest.NewRequest(http.MethodPost, "/api/sessions/"+created.SessionID+"/move", bytes.NewBufferString(`{"direction":"north"}`))
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s move expected 200, got %d: %s", tc.name, rec.Code, rec.Body.String())
+			}
+
+			// Re-spawn and test move-cell along OptimalCells[1].
+			var optCells []int
+			if created.Maze.Cube3D != nil {
+				optCells = created.Maze.Cube3D.OptimalCells
+			} else if created.Maze.Hyper4D != nil {
+				optCells = created.Maze.Hyper4D.OptimalCells
+			}
+			if len(optCells) >= 2 {
+				req = httptest.NewRequest(http.MethodPost, "/api/sessions/"+created.SessionID+"/spawn", nil)
+				rec = httptest.NewRecorder()
+				srv.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s respawn expected 200, got %d: %s", tc.name, rec.Code, rec.Body.String())
+				}
+				cellJSON, _ := json.Marshal(map[string]int{"cell": optCells[1]})
+				req = httptest.NewRequest(http.MethodPost, "/api/sessions/"+created.SessionID+"/move-cell", bytes.NewBuffer(cellJSON))
+				rec = httptest.NewRecorder()
+				srv.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s move-cell expected 200, got %d: %s", tc.name, rec.Code, rec.Body.String())
+				}
+			}
+		})
+	}
+
+	// 3. Incompatible pairs return 400 Bad Request.
+	rejectedCases := []struct {
+		name string
+		body string
+	}{
+		{"knotted_corridor_square", `{"topology":"square","algorithm":"knotted_corridor","width":9,"height":7,"seed":1}`},
+		{"honeycomb_24cell_square", `{"topology":"square","algorithm":"honeycomb_24cell","width":9,"height":7,"seed":1}`},
+		{"hopf_fibration_square", `{"topology":"square","algorithm":"hopf_fibration","width":9,"height":7,"seed":1}`},
+		{"klein_bottle_square", `{"topology":"square","algorithm":"klein_bottle","width":9,"height":7,"seed":1}`},
+		{"honeycomb_24cell_cube3d", `{"topology":"cube3d","algorithm":"honeycomb_24cell","width":4,"height":4,"depth":4,"seed":1}`},
+		{"klein_bottle_cube3d", `{"topology":"cube3d","algorithm":"klein_bottle","width":4,"height":4,"depth":4,"seed":1}`},
+		{"honeycomb_24cell_hex4d", `{"topology":"hex4d","algorithm":"honeycomb_24cell","seed":1}`},
+	}
+
+	for _, tc := range rejectedCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/mazes", bytes.NewBufferString(tc.body))
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("POST /api/mazes (%s) expected 400, got %d: %s", tc.name, rec.Code, rec.Body.String())
 			}
 		})
 	}

@@ -75,13 +75,28 @@ func dirTo4D(dir maze.Direction) (maze.Direction4D, bool) {
 func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 	opts.WideCorridors = false
 
+	// Rebuild polyGraph from original Result if a previous Living Labyrinth run mutated edges.
+	if s.player.MutationCount > 0 {
+		if s.Result.Hyper4D != nil {
+			s.polyGraph = maze.PolyGraphFromHyper4D(s.Result.Hyper4D)
+		} else if s.Result.Cube3D != nil {
+			s.polyGraph = maze.PolyGraphFromCube3D(s.Result.Cube3D)
+		} else if s.Result.Poly != nil {
+			s.polyGraph = maze.PolyGraphFromData(s.Result.Poly)
+		}
+	}
+
 	s.rng = rand.New(rand.NewPCG(s.Result.Seed^0x517cc1b727220a95, s.Result.Seed+1))
 	s.turnCount = 0
 	s.nextPotionID = 0
 	s.history = nil
 	s.backtracks = 0
 	s.revealedSet = nil
+	s.sealedSet = nil
 	s.optimalTourPath = nil
+
+	mutators, mutSet := normalizeMutators(opts.Mutators)
+	s.mutatorSet = mutSet
 
 	timerStarted := true
 	if opts.FirstMoveClock {
@@ -91,12 +106,16 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 		s.startedAt = time.Now()
 	}
 
+	startCell, goalCell, _, _, _ := graphMeta(s.Result)
+
 	enemies := []Enemy{}
 	if opts.Enemies {
 		enemies = spawnPolyEnemies(s.Result, s.rng)
+		if shouldSpawnGuardian(opts, len(s.polyGraph.Cells)) {
+			enemies = spawnPolyGuardian(s.polyGraph, startCell, goalCell, enemies)
+		}
 	}
 
-	startCell, goalCell, _, _, _ := graphMeta(s.Result)
 	waystones := placePolyWaystones(s.Result, s.polyGraph, startCell, goalCell, opts.WaystoneCount)
 	optMoves, tourCells := computePolyTour(s.polyGraph, startCell, goalCell, waystones)
 	s.optimalTourCells = tourCells
@@ -133,6 +152,8 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 		AllowUndo:      opts.AllowUndo,
 		HintsUsed:      0,
 		UndoCount:      0,
+		Mutators:       mutators,
+		GoalHidden:     mutSet != nil && mutSet[MutatorBlindCompass] && startCell != goalCell,
 	}
 	if s.Result.Hyper4D != nil {
 		w, h, d, sizeT := s.Result.Hyper4D.Width, s.Result.Hyper4D.Height, s.Result.Hyper4D.Depth, s.Result.Hyper4D.SizeT
@@ -159,12 +180,7 @@ func (s *Session) spawnPolyLocked(opts SpawnOptions) {
 		p.PlayDepth = d
 	}
 	if opts.RPG {
-		p.Level = 1
-		p.HP = basePlayerHP
-		p.MaxHP = basePlayerHP
-		p.Attack = basePlayerAttack
-		p.XP = 0
-		p.XPToNext = baseXPToNext
+		applyCarryStatsLocked(&p, opts)
 	}
 	s.player = p
 	s.syncPos3DLocked()
@@ -693,6 +709,14 @@ func (s *Session) findLivingPolyEnemyLocked(cellID int) int {
 }
 
 func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (MoveResult, error) {
+	if s.isSealedCellLocked(nextCell) {
+		return MoveResult{
+			Moved:     false,
+			Blocked:   true,
+			Direction: dirLabel,
+			Player:    s.snapshotLocked(),
+		}, nil
+	}
 	if enemyIdx := s.findLivingPolyEnemyLocked(nextCell); enemyIdx != -1 {
 		s.startClockOnFirstMoveLocked()
 		s.player.Moves++
@@ -738,6 +762,17 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 				s.player.LastEvent = fmt.Sprintf("Defeated %s for %d dmg! +%d XP (%d/%d).", label, s.player.Attack, e.XPReward, s.player.XP, s.player.XPToNext)
 			}
 
+			if e.Kind == EnemyGuardian {
+				s.player.GuardianSlain = true
+				s.dropGuaranteedPolyPotionLocked(nextCell)
+				s.player.LastEvent = fmt.Sprintf("SLAIN! The Minotaur Guardian falls (+%d XP) and dropped a Health Potion!", e.XPReward)
+				if leveledUp {
+					s.player.LastEvent += fmt.Sprintf(" LEVEL UP to Lv. %d! HP %d/%d, ATK %d.", s.player.Level, s.player.HP, s.player.MaxHP, s.player.Attack)
+				}
+			}
+
+			healed := s.tryCollectPolyPotionLocked(nextCell)
+
 			if nextCell == s.player.GoalCell {
 				if rem := s.remainingWaystonesLocked(); rem > 0 {
 					s.player.LastEvent += fmt.Sprintf(" Goal sealed — collect %d remaining Waystone(s) first.", rem)
@@ -753,7 +788,7 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 				s.maybeSpawnPolyPotionLocked()
 			}
 			s.recomputeFogLocked()
-			return MoveResult{Moved: true, Combat: true, LeveledUp: leveledUp, Direction: dirLabel, Player: s.snapshotLocked()}, nil
+			return MoveResult{Moved: true, Combat: true, Healed: healed, LeveledUp: leveledUp, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 		}
 
 		s.player.HP -= e.Attack
@@ -776,6 +811,7 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 	if s.isVisitedPolyLocked(nextCell) {
 		s.backtracks++
 	}
+	prevCell := s.player.PosCell
 	s.player.PosCell = nextCell
 	s.syncPos3DLocked()
 	s.syncPos4DLocked()
@@ -783,11 +819,15 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 	s.turnCount++
 	s.player.VisitedCells = append(s.player.VisitedCells, nextCell)
 
+	s.maybeSealPolyLeafLocked(prevCell)
+
 	healed := s.tryCollectPolyPotionLocked(nextCell)
 
+	collectedWS := false
 	for i := range s.player.Waystones {
 		if !s.player.Waystones[i].Collected && s.player.Waystones[i].Cell == nextCell {
 			s.player.Waystones[i].Collected = true
+			collectedWS = true
 			rem := s.remainingWaystonesLocked()
 			if rem == 0 {
 				s.player.LastEvent = "All Waystones gathered! The Goal is now unlocked."
@@ -796,6 +836,8 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 			}
 		}
 	}
+
+	s.checkBlindCompassLocked(collectedWS)
 
 	if nextCell == s.player.GoalCell {
 		if rem := s.remainingWaystonesLocked(); rem > 0 {
@@ -807,12 +849,18 @@ func (s *Session) stepPlayerToPolyCellLocked(nextCell int, dirLabel string) (Mov
 			}
 			s.buildSummaryLocked()
 		}
-	} else if s.player.EnemiesEnabled {
-		s.stepPolyEnemiesLocked(0)
-		s.maybeSpawnPolyPotionLocked()
+	} else {
+		if s.player.EnemiesEnabled {
+			s.stepPolyEnemiesLocked(0)
+			s.maybeSpawnPolyPotionLocked()
+		}
+		s.maybeMutateLabyrinthLocked()
 	}
 
 	s.recomputeFogLocked()
+	if collectedWS {
+		s.triggerPrismEchoesPolyLocked(nextCell)
+	}
 
 	return MoveResult{Moved: true, Healed: healed, Direction: dirLabel, Player: s.snapshotLocked()}, nil
 }
@@ -823,6 +871,8 @@ func polyEnemyVision(kind EnemyKind) int {
 		return 8
 	case EnemyBrute:
 		return 5
+	case EnemyGuardian:
+		return 6
 	default:
 		return 6
 	}
@@ -887,6 +937,50 @@ func (s *Session) stepPolyEnemiesLocked(skipEnemyID int) {
 		}
 		dist := playerDists[e.Cell]
 		e.Alert = dist >= 0 && dist <= polyEnemyVision(e.Kind)
+
+		// Guardian boss charge telegraph / strike cycle when alerted within 3 BFS steps.
+		if e.Kind == EnemyGuardian {
+			if e.Alert && dist >= 0 && dist <= 3 {
+				if !e.ChargeTelegraph {
+					e.ChargeTelegraph = true
+					e.ChargeTargetCell = s.player.PosCell
+					s.appendEventLocked("The Minotaur Guardian lowers its horns and telegraphs a charge!")
+					continue
+				}
+				telegraphedCell := e.ChargeTargetCell
+				e.ChargeTelegraph = false
+				e.ChargeTargetCell = 0
+				if s.player.PosCell == telegraphedCell {
+					bonusDmg := e.Attack + 2
+					if s.player.RPGEnabled {
+						s.player.HP -= bonusDmg
+						if s.player.HP <= 0 {
+							s.player.HP = 0
+							s.player.Defeated = true
+							if !s.startedAt.IsZero() {
+								s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+							}
+							s.player.LastEvent = "Crushed by the Minotaur Guardian's charge! Press Respawn (R)."
+							return
+						}
+						s.appendEventLocked(fmt.Sprintf("Minotaur Guardian charges for %d dmg!", bonusDmg))
+					} else {
+						s.player.Defeated = true
+						if !s.startedAt.IsZero() {
+							s.player.ElapsedMs = time.Since(s.startedAt).Milliseconds()
+						}
+						s.player.LastEvent = "Caught by the Minotaur Guardian's charge! Press Respawn (R)."
+						return
+					}
+					continue
+				}
+				s.appendEventLocked("You sidestepped the Minotaur Guardian's charge!")
+			} else if e.ChargeTelegraph {
+				e.ChargeTelegraph = false
+				e.ChargeTargetCell = 0
+			}
+		}
+
 		if !e.shouldMove(s.turnCount) {
 			continue
 		}

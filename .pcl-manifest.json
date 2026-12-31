@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "library_module": "pcl.local/library",
+  "entries": {
+    "cache/fifomap": {
+      "entry_id": "cache/fifomap",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/fifomap",
+      "target_package": "fifomap",
+      "target_import_path": "minotaur/internal/fifomap",
+      "source_hash": "6a8417d128ca3ccbf4b6820d7527393dde25b67ee538e3218cb0244c06a6cda2",
+      "vendored_at": "2026-12-30T06:52:37Z",
+      "with_tests": true,
+      "file_hashes": {
+        "doc.go": "57ebb5675045d2817b9373232686d9c621303f0181b6d4724e797dd8e4f325fa",
+        "fifomap.go": "876c25247dac81d9baefe756c52f24c7fc57e30eff94ed1d04eba99841942c99",
+        "fifomap_test.go": "28b6e16979a3a5633c0d802865d2542e6b1ca40f8910af97ea008491b7d5f4f9"
+      }
+    },
+    "ds/disjointset": {
+      "entry_id": "ds/disjointset",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/disjointset",
+      "target_package": "disjointset",
+      "target_import_path": "minotaur/internal/disjointset",
+      "source_hash": "010a04b6e5eea59fc2fe0dc366b20a9af8153d465232afb478037980af603f3b",
+      "vendored_at": "2026-12-30T06:52:20Z",
+      "with_tests": true,
+      "file_hashes": {
+        "disjointset.go": "299c27316b204ecdd4a513b4227926a5ba12a8fcef6c7a8880b2aa48a821db37",
+        "disjointset_test.go": "e78c3946fdc66c0631c795f026f0c3ae4a74a5fd85ca12a7fe9de2d2ca20fd6c",
+        "doc.go": "f1da3361dc4d21d19a75a97e85e4f92fc793a6bd3c51de2684419cdd4cd7f5cd"
+      }
+    },
+    "httpx/gzipmw": {
+      "entry_id": "httpx/gzipmw",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/gzipmw",
+      "target_package": "gzipmw",
+      "target_import_path": "minotaur/internal/gzipmw",
+      "source_hash": "c79b8b4f63ca9e95ceca6feb495779321bfba04760018e8207413d3459e5b25d",
+      "vendored_at": "2026-12-30T06:52:06Z",
+      "with_tests": true,
+      "file_hashes": {
+        "doc.go": "1ae07f6343f012c86e319112cd0093066615c2800808a9cb0a299d8412af0426",
+        "gzipmw.go": "c2ac826a73a7306e2051bf019c4b88cf76dc63a1da8176e103aca3ba881cdd3f",
+        "gzipmw_test.go": "351bcd283eb63ed316651ba0665101f51de3df004007b9e5eae0911bb869a6a1"
+      }
+    },
+    "httpx/loopback": {
+      "entry_id": "httpx/loopback",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/loopback",
+      "target_package": "loopback",
+      "target_import_path": "minotaur/internal/loopback",
+      "source_hash": "65c7723b0fa30eae5779e5072372c37548332adff8e274b8ce2b2e8f2e68cac8",
+      "vendored_at": "2026-12-30T07:17:13Z",
+      "with_tests": true,
+      "file_hashes": {
+        "doc.go": "227a040606b6638d4f9f45bf46ffb63c364cf971fa0661c4aed856d00e751661",
+        "loopback.go": "b0d327172c6ccdaf54baaf29a218722e4930f210a085fff18f2401fffa3f5187",
+        "loopback_test.go": "1a74968af0b8863346f1ee86c5fe3075d0989f35b22d7ad79aa189c584b2bbbd"
+      }
+    },
+    "math/noisefx": {
+      "entry_id": "math/noisefx",
+      "language": "go",
+      "version": "1.1.0",
+      "target_dir": "internal/noisefx",
+      "target_package": "noisefx",
+      "target_import_path": "minotaur/internal/noisefx",
+      "source_hash": "1f262dd4b8e7d91789080d31cbc305a4cde67e254c7d8cb7679ba0cb03f5d456",
+      "vendored_at": "2026-12-30T06:51:38Z",
+      "with_tests": true,
+      "file_hashes": {
+        "doc.go": "8260e6bc2e5f77810518580f3fcb7fbb11f7b039c9fcdbf5560572e6713fa504",
+        "noise.go": "95d993f32947e08ff0aeff98f16fd267386b8bf3c6dedcd5b41288714d22cbe2",
+        "noise_test.go": "db43b13d7fb6213d182eb521a35b00bac547c012e70124dcd9c07a3fbbafdc50"
+      }
+    },
+    "windows/chromiumapp": {
+      "entry_id": "windows/chromiumapp",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/chromiumapp",
+      "target_package": "chromiumapp",
+      "target_import_path": "minotaur/internal/chromiumapp",
+      "source_hash": "36720e4f0662cf85a09f41d12fa843e41d8ec1e3c32ceef7b46f954adb1af4e6",
+      "vendored_at": "2026-12-30T07:17:13Z",
+      "with_tests": true,
+      "file_hashes": {
+        "chromiumapp_other.go": "ff5e01f16b2da18dd264d150ab6f56468a9cc56a655ac1c69da4ed919aee7a89",
+        "chromiumapp_test.go": "ee69ccda7f7e54baac4d786f06965ee1dab9b76598678e1dcb5d3ccb534bc5eb",
+        "chromiumapp_windows.go": "850cadbe934250d4dbfe418df50af09414c1cea57b4f5cde070c8a988d75a5cc",
+        "chromiumapp_windows_test.go": "417cadb0cf72664a8c52f837ffb611c4c65b751a60be15d295d5a804917a6a29",
+        "doc.go": "17e689f6cb18245828d07c73f262e092a66554483386ebc5e5a72b4a64170062",
+        "options.go": "30a5932a510fa8760afde6bbc028cece0da5c2aedbc6ad53bf19b1178c7bbcc1"
+      }
+    },
+    "windows/singleinstance": {
+      "entry_id": "windows/singleinstance",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/singleinstance",
+      "target_package": "singleinstance",
+      "target_import_path": "minotaur/internal/singleinstance",
+      "source_hash": "ea358355cdf6154445afde6cc82d552e6b16597c6a68d230d2aa744690f68bd7",
+      "vendored_at": "2026-12-30T07:17:13Z",
+      "with_tests": true,
+      "file_hashes": {
+        "doc.go": "404f5ba3bc29675539994257cca0bfa9351b4a17963ec5bfb0f9af790fba64cb",
+        "singleinstance_other.go": "091460740eda92df0bd66cddc66007124b87da1536c9ea2ebd3ba0846ba8afb8",
+        "singleinstance_windows.go": "eb2958f9de1c38a0c847aac52e6366a0012d2cdabc0ab2078f8e9027080c0b36",
+        "singleinstance_windows_test.go": "727078221f4fe61e1097206d09621820de93a3a620517fafa666016433fcd807"
+      }
+    },
+    "windows/webview2": {
+      "entry_id": "windows/webview2",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/webview2",
+      "target_package": "webview2",
+      "target_import_path": "minotaur/internal/webview2",
+      "source_hash": "869db3f667d3efcf61d190a05a426a6369e69e15f6a0bc6f4099eeab542294e4",
+      "vendored_at": "2026-12-30T07:17:13Z",
+      "with_tests": true,
+      "file_hashes": {
+        "com_windows.go": "21a96c6d375ca83db98bb31b61fa6203dbf884446474e3ac3fd1620ea7be4800",
+        "com_windows_test.go": "1dbe32b01d05518f08a80aa58c946604f474dd953394ed3dbbf6ebe2ec5371aa",
+        "doc.go": "7621becb6726128b74b6a4ae13f7b86ccba8226993c2dcea18a1abb0f8475a86",
+        "host_windows.go": "eb50e6e4fee8aa6d8f460041512b1d73d4318665c08c18c361ebd61125eb9401",
+        "host_windows_test.go": "56e900b04d1d3358d409b6beeb648d06e0b3c19d6e318b45471d381eb11466b2",
+        "options.go": "2c89ea0d960186230561a05b11c27fc8b83984823a3a4a01c84d600e1fdaeead",
+        "options_test.go": "005dad12b684348cf647c3c65d9c35e17321929c5d50f40cf963fe7bd390c32c",
+        "run_other.go": "18512d8a1c4755694fb44dfb45a8477e609c8e9d6cb6d3fd8ea1c4c366e02d38",
+        "win32_windows.go": "b6a8848774707e7f667661cb3e097f8d08670f47fceb4d841fecd3f5fc9e96b5"
+      }
+    },
+    "windows/winres": {
+      "entry_id": "windows/winres",
+      "language": "go",
+      "version": "1.0.0",
+      "target_dir": "internal/winres",
+      "target_package": "winres",
+      "target_import_path": "minotaur/internal/winres",
+      "source_hash": "a8e131a26a9e2b071308037e34c5206699a4e2bc9dc7193b2d93158c8d7ba2b0",
+      "vendored_at": "2026-12-30T06:51:49Z",
+      "with_tests": true,
+      "file_hashes": {
+        "coff.go": "84ec3939d4dad5963efe63d4d24e3f51a3705ebb3e790b524fe8a65e9318b7db",
+        "doc.go": "43784f67309eae435e2ff8c70d79b5d3b4893f4e9d5688bc7ed3215309457879",
+        "icon.go": "bd114fa3896bff0a3aa7e13d6d8c91f2772c72feaee3b280a218df8d471909a0",
+        "manifest.go": "28f75b165d6973db859c9f5a0e288c8deca9cf8bf9fd623f8c34ed900a67c471",
+        "winres_test.go": "08c5ee5c4e41fc34e92213702cc42115d4ec4bb0097ef383ad33bfa23854be15"
+      }
+    }
+  }
+}

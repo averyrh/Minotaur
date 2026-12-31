@@ -45,6 +45,7 @@
 
   const DEFAULT_THEME = {
     isLight: false,
+    bg: '#111113',
     wall: '#cbd5e1',
     active: '#f59e0b',
     erase: '#ef4444',
@@ -68,7 +69,43 @@
     playerLevelText: '#ffffff',
   };
 
-  const VALID_MODES = { cutaway: 1, slice: 1, exploded: 1, xray: 1 };
+  const VALID_MODES = { nowalls: 1, walls: 1, exploded: 1 };
+  const DEFAULT_WIRE_OPACITY = 0.75;
+  const DEFAULT_WIRE_CONTRAST = 1.0;
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function normalizeViewMode(mode) {
+    if (mode === 'cutaway' || mode === 'xray') return 'nowalls';
+    if (mode === 'slice') return 'walls';
+    return VALID_MODES[mode] ? mode : 'nowalls';
+  }
+
+  function getWireOpacity(viewState) {
+    if (!viewState || viewState.wireOpacity == null || !Number.isFinite(viewState.wireOpacity)) {
+      return DEFAULT_WIRE_OPACITY;
+    }
+    return clamp(viewState.wireOpacity, 0, 1);
+  }
+
+  function getWireContrast(viewState) {
+    if (!viewState || viewState.wireContrast == null || !Number.isFinite(viewState.wireContrast)) {
+      return DEFAULT_WIRE_CONTRAST;
+    }
+    return clamp(viewState.wireContrast, 1.0, 2.0);
+  }
+
+  function shapeWireAlpha(baseCutaway, wireOpacity, hasPlayerFocus) {
+    if (wireOpacity <= 0.005) return 0;
+    if (hasPlayerFocus) {
+      const localScale = clamp(wireOpacity / 0.60, 0, 1);
+      const xrayMix = smoothstep(0.60, 1.0, wireOpacity);
+      return localScale * lerp(clamp(baseCutaway, 0, 1), 1.0, xrayMix);
+    }
+    return wireOpacity;
+  }
 
   const CAMERA_PRESETS = {
     iso:   { yaw: -0.62, pitch: 0.48, zoom: 1.0 },
@@ -100,6 +137,7 @@
     if (!theme) return DEFAULT_THEME;
     return {
       isLight: !!theme.isLight,
+      bg: theme.bg || (Array.isArray(theme.swatches) && theme.swatches[0]) || (theme.isLight ? '#efe9dc' : '#111113'),
       wall: theme.wall || DEFAULT_THEME.wall,
       active: theme.active || DEFAULT_THEME.active,
       erase: theme.erase || DEFAULT_THEME.erase,
@@ -243,7 +281,10 @@
       targetZoom: 1.0,
       zSpread: 1.0,
       targetZSpread: 1.0,
-      viewMode: 'xray',
+      explodeSpacing: 2.15,
+      viewMode: 'nowalls',
+      wireOpacity: DEFAULT_WIRE_OPACITY,
+      wireContrast: DEFAULT_WIRE_CONTRAST,
       userPickedMode: false,
       sliceAxis: 'z',
       sliceIndex: 0,
@@ -254,6 +295,7 @@
       sliceTransform: null,
       dragState: null,
       rafId: null,
+      _rafGen: 0,
     };
   }
 
@@ -277,7 +319,9 @@
   }
 
   function cancelTransition(viewState) {
-    if (!viewState || viewState.rafId == null) return;
+    if (!viewState) return;
+    viewState._rafGen = (viewState._rafGen || 0) + 1;
+    if (viewState.rafId == null) return;
     if (viewState._rafKind === 'timeout') {
       if (typeof global.clearTimeout === 'function') global.clearTimeout(viewState.rafId);
     } else if (typeof global.cancelAnimationFrame === 'function') {
@@ -304,6 +348,7 @@
       ? global.requestAnimationFrame.bind(global)
       : (cb) => setTimeout(cb, 16);
     viewState._rafKind = useRaf ? 'raf' : 'timeout';
+    const myGen = (viewState._rafGen = (viewState._rafGen || 0) + 1);
     let lastTime = getPerfNow();
 
     const step = () => {
@@ -344,9 +389,9 @@
 
       if (typeof requestRender === 'function') requestRender();
 
-      if (moving) {
+      if (moving && viewState._rafGen === myGen) {
         viewState.rafId = raf(step);
-      } else {
+      } else if (viewState._rafGen === myGen) {
         viewState.rafId = null;
         viewState._rafKind = null;
       }
@@ -357,13 +402,40 @@
 
   function setViewMode(viewState, mode, requestRender, userInitiated) {
     if (!viewState) return;
-    const m = VALID_MODES[mode] ? mode : 'xray';
+    const m = normalizeViewMode(mode);
     viewState.viewMode = m;
-    viewState.targetZSpread = m === 'exploded' ? 2.15 : 1.0;
+    const spacing = Number.isFinite(viewState.explodeSpacing) ? clamp(viewState.explodeSpacing, 1.15, 3.60) : 2.15;
+    viewState.targetZSpread = m === 'exploded' ? spacing : 1.0;
     if (userInitiated === true) viewState.userPickedMode = true;
     const reduced = prefersReducedMotion();
     startTransition(viewState, requestRender);
     if (!reduced && typeof requestRender === 'function') requestRender();
+  }
+
+  function setExplodeSpacing(viewState, spacing, requestRender) {
+    if (!viewState) return;
+    const num = Number(spacing);
+    const clamped = Number.isFinite(num) ? clamp(num, 1.15, 3.60) : 2.15;
+    viewState.explodeSpacing = clamped;
+    if (normalizeViewMode(viewState.viewMode) === 'exploded') {
+      viewState.zSpread = clamped;
+      viewState.targetZSpread = clamped;
+    }
+    if (typeof requestRender === 'function') requestRender();
+  }
+
+  function setWireOpacity(viewState, opacity, requestRender) {
+    if (!viewState) return;
+    const num = Number(opacity);
+    viewState.wireOpacity = Number.isFinite(num) ? clamp(num, 0, 1) : DEFAULT_WIRE_OPACITY;
+    if (typeof requestRender === 'function') requestRender();
+  }
+
+  function setWireContrast(viewState, contrast, requestRender) {
+    if (!viewState) return;
+    const num = Number(contrast);
+    viewState.wireContrast = Number.isFinite(num) ? clamp(num, 1.0, 2.0) : DEFAULT_WIRE_CONTRAST;
+    if (typeof requestRender === 'function') requestRender();
   }
 
   function setCameraPreset(viewState, preset, requestRender) {
@@ -512,9 +584,93 @@
   function getEnemyKind(enemy) {
     if (!enemy) return 'scout';
     const raw = (enemy.kind || enemy.type || enemy.archetype || enemy.name || 'scout').toString().toLowerCase();
+    if (raw.includes('guard')) return 'guardian';
     if (raw.includes('brute') || raw.includes('heavy') || raw.includes('minotaur')) return 'brute';
     if (raw.includes('stalk') || raw.includes('hunter') || raw.includes('shadow')) return 'stalker';
     return 'scout';
+  }
+
+  function drawGuardianCrest3D(ctx, p, radius, pulse, chargeTelegraph, alpha, theme) {
+    const a = clamp(alpha == null ? 1 : alpha, 0, 1);
+    if (a <= 0.02 || !p) return;
+    const r = Math.max(7, radius);
+    ctx.save();
+    ctx.translate(p.sx, p.sy);
+    if (chargeTelegraph) {
+      const auraR = r * (1.85 + pulse * 0.45);
+      const ag = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, auraR);
+      ag.addColorStop(0, rgbStr([251, 191, 36], a * (0.58 + pulse * 0.24)));
+      ag.addColorStop(0.55, rgbStr([220, 38, 38], a * (0.38 + pulse * 0.18)));
+      ag.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const bg = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.45);
+      bg.addColorStop(0, rgbStr([220, 38, 38], a * 0.36));
+      bg.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = rgbStr([251, 191, 36], a * 0.96);
+    ctx.strokeStyle = rgbStr(theme.isLight ? [127, 29, 29] : [255, 251, 235], a * 0.92);
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.45, -r * 0.2);
+    ctx.lineTo(-r * 1.02, -r * 0.98);
+    ctx.lineTo(-r * 0.15, -r * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(r * 0.45, -r * 0.2);
+    ctx.lineTo(r * 1.02, -r * 0.98);
+    ctx.lineTo(r * 0.15, -r * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.78);
+    ctx.lineTo(r * 0.82, -r * 0.12);
+    ctx.lineTo(r * 0.52, r * 0.78);
+    ctx.lineTo(0, r * 1.0);
+    ctx.lineTo(-r * 0.52, r * 0.78);
+    ctx.lineTo(-r * 0.82, -r * 0.12);
+    ctx.closePath();
+    ctx.fillStyle = rgbStr([185, 28, 28], a * 0.95);
+    ctx.fill();
+    ctx.strokeStyle = rgbStr([251, 191, 36], a * 0.98);
+    ctx.lineWidth = chargeTelegraph ? 2.1 : 1.6;
+    ctx.stroke();
+    ctx.fillStyle = rgbStr(chargeTelegraph ? [254, 240, 138] : [251, 191, 36], a);
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(2, r * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSealedMark(ctx, x, y, r, alpha, isLight) {
+    const a = clamp(alpha == null ? 0.75 : alpha, 0, 1);
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.fillStyle = isLight ? rgbStr([71, 85, 105], a * 0.24) : rgbStr([15, 23, 42], a * 0.52);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isLight ? rgbStr([100, 116, 139], a * 0.72) : rgbStr([148, 163, 184], a * 0.62);
+    ctx.lineWidth = Math.max(1.2, r * 0.22);
+    ctx.lineCap = 'round';
+    const d = r * 0.68;
+    ctx.beginPath();
+    ctx.moveTo(x - d, y - d);
+    ctx.lineTo(x + d, y + d);
+    ctx.moveTo(x + d, y - d);
+    ctx.lineTo(x - d, y + d);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function getZoneTint(appState, cellId) {
@@ -575,12 +731,6 @@
     return null;
   }
 
-  function getPerfNow() {
-    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
-      ? performance.now()
-      : Date.now();
-  }
-
   function getGamificationCtx(appState) {
     const player = appState && appState.player;
     const rawWs = player && Array.isArray(player.waystones) ? player.waystones : null;
@@ -600,6 +750,7 @@
     const revealedSet = fogEnabled ? (toIdSet(player.revealedCells) || new Set()) : null;
 
     const chalkSet = toIdSet(appState && appState.chalkCells);
+    const sealedSet = toIdSet(player && player.sealedCells);
 
     const perfNow = getPerfNow();
     const rawEcho = appState && appState.echoHint;
@@ -648,6 +799,7 @@
       fogEntityFactor,
       fogCellFactor,
       chalkSet,
+      sealedSet,
       echoHint,
       ghostCell,
       compareRouteCells,
@@ -692,26 +844,164 @@
     ctx.restore();
   }
 
-  function drawGoalDiamond2D(ctx, x, y, r, locked, isLight) {
+  function drawSolutionSpline3D(ctx, drawPathFn, baseLw, isLight) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    drawPathFn();
+    ctx.strokeStyle = isLight ? 'rgba(4, 120, 87, 0.11)' : 'rgba(16, 185, 129, 0.13)';
+    ctx.lineWidth = baseLw * 1.55;
+    ctx.stroke();
+    ctx.strokeStyle = isLight ? 'rgba(4, 120, 87, 0.90)' : 'rgba(52, 211, 153, 0.88)';
+    ctx.lineWidth = baseLw;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawStartMarker2D(ctx, x, y, r, isLight, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    const stroke = isLight ? '#047857' : '#34d399';
+    const fill = isLight ? 'rgba(4, 120, 87, 0.15)' : 'rgba(52, 211, 153, 0.16)';
+    const core = isLight ? '#047857' : '#ecfdf5';
+    ctx.save();
+    ctx.globalAlpha *= a;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = clamp(r * 0.24, 1.4, 2.4);
+    ctx.stroke();
+    if (r >= 8) {
+      const tickOut = r + r * 0.22;
+      const tickIn = r * 0.92;
+      ctx.save();
+      ctx.globalAlpha *= 0.55;
+      ctx.lineWidth = clamp(r * 0.12, 1.0, 1.5);
+      ctx.beginPath();
+      ctx.moveTo(x, y - tickIn); ctx.lineTo(x, y - tickOut);
+      ctx.moveTo(x + tickIn, y); ctx.lineTo(x + tickOut, y);
+      ctx.moveTo(x, y + tickIn); ctx.lineTo(x, y + tickOut);
+      ctx.moveTo(x - tickIn, y); ctx.lineTo(x - tickOut, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.8, r * 0.36), 0, Math.PI * 2);
+    ctx.fillStyle = core;
+    ctx.fill();
+    if (r >= 7) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawEquatorialRing3D(ctx, proj, wx, wy, wz, radius, fill, stroke, lineWidth) {
+    const segs = 16;
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(x, y - r);
-    ctx.lineTo(x + r, y);
-    ctx.lineTo(x, y + r);
-    ctx.lineTo(x - r, y);
+    for (let i = 0; i < segs; i++) {
+      const phi = (i / segs) * Math.PI * 2;
+      const pt = proj.projectWorld(wx + Math.cos(phi) * radius, wy + Math.sin(phi) * radius, wz);
+      if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+      else ctx.lineTo(pt.sx, pt.sy);
+    }
     ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth || 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawStartBeacon3D(ctx, proj, wx, wy, wz, sp, theme, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    const pt = proj.projectWorld(wx, wy, wz);
+    const pScale = proj.scale * (proj.zoom != null ? proj.zoom : 1.0) * pt.persp * sp;
+    const ringRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
+    const gemRgb = theme.isLight ? [5, 150, 105] : [167, 243, 208];
+    const gemStroke = theme.isLight ? rgbStr([4, 120, 87], a * 0.9) : rgbStr([236, 253, 245], a * 0.9);
+    drawBeaconHalo(ctx, pt, ringRgb, Math.max(10, pScale * 0.50), a * 0.28);
+    drawEquatorialRing3D(
+      ctx, proj, wx, wy, wz, 0.30 * sp,
+      rgbStr(ringRgb, a * 0.14),
+      rgbStr(ringRgb, a * 0.92),
+      1.6
+    );
+    drawOctahedron(ctx, proj, wx, wy, wz, 0.13 * sp, gemRgb, a, gemStroke);
+  }
+
+  function drawGoalDiamond2D(ctx, x, y, r, locked, isLight, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha *= a;
     if (locked) {
-      ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.24)' : 'rgba(203, 213, 225, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.18)' : 'rgba(203, 213, 225, 0.14)';
       ctx.fill();
       ctx.strokeStyle = isLight ? '#334155' : '#cbd5e1';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = clamp(r * 0.18, 1.3, 1.9);
       ctx.stroke();
+      const ir = r * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.save();
+      ctx.globalAlpha *= 0.75;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
     } else {
+      const glowR = r * 1.65;
+      const g = ctx.createRadialGradient(x, y, r * 0.12, x, y, glowR);
+      g.addColorStop(0, 'rgba(251, 191, 36, 0.26)');
+      g.addColorStop(0.6, 'rgba(251, 191, 36, 0.08)');
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
       ctx.fillStyle = '#fbbf24';
       ctx.fill();
       ctx.strokeStyle = isLight ? '#92400e' : '#fffbeb';
-      ctx.lineWidth = isLight ? 1.5 : 1.2;
+      ctx.lineWidth = clamp(r * 0.18, 1.2, 1.9);
       ctx.stroke();
+
+      const ir = r * 0.44;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? '#fffbeb' : '#fef3c7';
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -811,8 +1101,35 @@
     ctx.restore();
   }
 
+  function computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, pitchMin, pitchMax, currentPitch) {
+    const pitches = [pitchMin, pitchMax, clamp(currentPitch, -1.45, 1.45)];
+    let maxProjX = 0.5;
+    let maxProjY = 0.5;
+    for (let pi = 0; pi < pitches.length; pi++) {
+      const p = pitches[pi];
+      const cosP = Math.cos(p);
+      const sinP = Math.sin(p);
+      for (let i = 0; i < 16; i++) {
+        const phi = (i / 16) * Math.PI * 2;
+        const camX = rXY * Math.cos(phi);
+        const ry = rXY * Math.sin(phi);
+        for (let si = -1; si <= 1; si += 2) {
+          const wz = si * hz;
+          const camY = wz * cosP - ry * sinP;
+          const camZ = wz * sinP + ry * cosP;
+          const persp = camDist / Math.max(1.5, camDist - camZ);
+          const px = Math.abs(camX) * persp;
+          const py = Math.abs(camY) * persp;
+          if (px > maxProjX) maxProjX = px;
+          if (py > maxProjY) maxProjY = py;
+        }
+      }
+    }
+    return Math.min(halfW / Math.max(0.5, maxProjX), halfH / Math.max(0.5, maxProjY));
+  }
+
   // ── 3D Projection factory ─────────────────────────────────────────────────
-  function createProjector(cssW, cssH, w, h, d, viewState) {
+  function createProjector(cssW, cssH, w, h, d, viewState, opts) {
     const yaw = viewState.yaw;
     const pitch = viewState.pitch;
     const zoom = clamp(viewState.zoom || 1.0, 0.55, 2.2);
@@ -826,9 +1143,20 @@
     const span = Math.max(w, h, d * zSpread);
     const camDist = span * 2.6 + 6;
     const minDim = Math.min(cssW, cssH);
-    const scale = (minDim * 0.62) / Math.max(1.5, Math.sqrt(w * w + h * h + (d * zSpread) * (d * zSpread)) * 0.62);
+    let scale = (minDim * 0.62) / Math.max(1.5, Math.sqrt(w * w + h * h + (d * zSpread) * (d * zSpread)) * 0.62);
     const cx = cssW * 0.5;
-    const cy = cssH * 0.52;
+    let cy = cssH * 0.52;
+    if (opts && opts.screensaverFit) {
+      cy = cssH * 0.5;
+      const marginX = Math.max(28, cssW * 0.045);
+      const marginY = Math.max(28, cssH * 0.045);
+      const halfW = Math.max(40, cssW * 0.5 - marginX);
+      const halfH = Math.max(40, cssH * 0.5 - marginY);
+      const isExploded = (opts.mode === 'exploded') || zSpread > 1.05;
+      const rXY = Math.hypot(w * 0.5, h * 0.5) + (isExploded ? 0.55 : 0.25);
+      const hz = d * 0.5 * zSpread + (opts.mode === 'walls' || isExploded ? 0.50 : 0.35);
+      scale = computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, 0.16, 0.68, pitch);
+    }
 
     function projectWorld(wx, wy, wz) {
       const rx = wx * cosY - wy * sinY;
@@ -1010,7 +1338,7 @@
     ctx.fill();
   }
 
-  function drawBoundingCube(ctx, proj, theme, alphaScale) {
+  function drawBoundingCube(ctx, proj, theme, alphaScale, wireContrast) {
     const hw = proj.w * 0.5;
     const hh = proj.h * 0.5;
     const hd = proj.d * 0.5 * proj.zSpread;
@@ -1031,6 +1359,7 @@
     ];
     const baseRgb = parseHexToRgb(theme.cubeFrame);
     const aScale = alphaScale == null ? 1 : alphaScale;
+    const cb = clamp((Number.isFinite(wireContrast) ? wireContrast : DEFAULT_WIRE_CONTRAST) - 1.0, 0, 1);
     let minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < 8; i++) {
       if (c[i].camZ < minZ) minZ = c[i].camZ;
@@ -1043,9 +1372,9 @@
       const a = c[edges[i][0]];
       const b = c[edges[i][1]];
       const depth = ((a.camZ + b.camZ) * 0.5 - minZ) / zSpan;
-      const alpha = (0.16 + depth * 0.34) * aScale;
+      const alpha = (lerp(0.18, 0.14, cb) + depth * lerp(0.38, 0.46, cb)) * aScale;
       ctx.strokeStyle = rgbStr(baseRgb, alpha);
-      ctx.lineWidth = 0.9 + depth * 0.7;
+      ctx.lineWidth = lerp(0.9, 0.85, cb) + depth * lerp(0.7, 0.9, cb);
       ctx.beginPath();
       ctx.moveTo(a.sx, a.sy);
       ctx.lineTo(b.sx, b.sy);
@@ -1062,9 +1391,7 @@
     const p0 = proj.projectWorld(ox, oy, oz);
     const axes = [
       { label: 'E', vec: [ len, 0, 0], color: theme.isLight ? '#b45309' : '#fbbf24' },
-      { label: 'W', vec: [-len * 0.55, 0, 0], color: theme.isLight ? 'rgba(44,34,24,0.4)' : 'rgba(226,232,240,0.4)' },
       { label: 'S', vec: [0,  len, 0], color: theme.isLight ? '#0369a1' : '#38bdf8' },
-      { label: 'N', vec: [0, -len * 0.55, 0], color: theme.isLight ? 'rgba(44,34,24,0.4)' : 'rgba(226,232,240,0.4)' },
       { label: 'Z+', vec: [0, 0, len], color: theme.isLight ? '#047857' : '#34d399' },
     ];
 
@@ -1076,7 +1403,7 @@
       const ax = axes[i];
       const p1 = proj.projectWorld(ox + ax.vec[0], oy + ax.vec[1], oz + ax.vec[2]);
       ctx.strokeStyle = ax.color;
-      ctx.lineWidth = ax.label.length === 1 && (ax.label === 'W' || ax.label === 'N') ? 1.0 : 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(p0.sx, p0.sy);
       ctx.lineTo(p1.sx, p1.sy);
@@ -1473,7 +1800,7 @@
     return inside;
   }
 
-  function createPolyProjector3D(cssW, cssH, bp, d, viewState) {
+  function createPolyProjector3D(cssW, cssH, bp, d, viewState, opts) {
     const yaw = viewState ? viewState.yaw : -0.62;
     const pitch = viewState ? viewState.pitch : 0.48;
     const zoom = clamp((viewState && viewState.zoom) || 1.0, 0.55, 2.2);
@@ -1493,9 +1820,21 @@
     const camDist = span * 2.6 + 6;
     const minDim = Math.min(cssW, cssH);
     const diag = Math.sqrt(bw * bw + bh * bh + effBd * effBd);
-    const scale = (minDim * 0.62) / Math.max(1.0, diag * 0.62);
+    let scale = (minDim * 0.62) / Math.max(1.0, diag * 0.62);
     const cx = cssW * 0.5;
-    const cy = cssH * 0.52;
+    let cy = cssH * 0.52;
+    if (opts && opts.screensaverFit) {
+      cy = cssH * 0.5;
+      const marginX = Math.max(28, cssW * 0.045);
+      const marginY = Math.max(28, cssH * 0.045);
+      const halfW = Math.max(40, cssW * 0.5 - marginX);
+      const halfH = Math.max(40, cssH * 0.5 - marginY);
+      const isExploded = (opts.mode === 'exploded') || zSpread > 1.05;
+      const baseR = (opts.maxRadiusXY > 0) ? opts.maxRadiusXY : Math.hypot(bw * 0.5, bh * 0.5);
+      const rXY = baseR + (isExploded ? 0.55 * sp : 0.25 * sp);
+      const hz = bd * 0.5 * zSpread + (opts.mode === 'walls' || isExploded ? 0.50 * sp : 0.35 * sp);
+      scale = computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, 0.16, 0.68, pitch);
+    }
 
     function projectWorld(wx, wy, wz) {
       const rx = wx * cosY - wy * sinY;
@@ -1550,6 +1889,117 @@
       cx, cy, scale, zoom, camDist, zSpread, sp, bw, bh, bd, d, bp,
       projectWorld, polyToWorld, projectPoly, cellCenterWorld, projectCell,
     };
+  }
+
+  function computeConvexHull2D(pts) {
+    if (!pts || pts.length <= 3) return pts ? pts.slice() : [];
+    const sorted = pts.slice().sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y));
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const p = sorted[i];
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 1e-6) {
+        lower.pop();
+      }
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      const p = sorted[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 1e-6) {
+        upper.pop();
+      }
+      upper.push(p);
+    }
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
+  }
+
+  function sampleHullStrutVerts(hull, maxCount) {
+    if (!hull || hull.length <= maxCount) return hull ? hull.slice() : [];
+    const m = hull.length;
+    const cumLen = new Array(m);
+    cumLen[0] = 0;
+    let totalLen = 0;
+    for (let i = 0; i < m; i++) {
+      const a = hull[i];
+      const b = hull[(i + 1) % m];
+      totalLen += Math.hypot(b.x - a.x, b.y - a.y);
+      if (i + 1 < m) cumLen[i + 1] = totalLen;
+    }
+    if (totalLen <= 1e-9) return hull.slice(0, maxCount);
+    const picked = [];
+    const used = new Set();
+    for (let k = 0; k < maxCount; k++) {
+      const target = (k / maxCount) * totalLen;
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < m; i++) {
+        const diff = Math.abs(cumLen[i] - target);
+        const circDist = Math.min(diff, totalLen - diff);
+        if (circDist < bestDist) {
+          bestDist = circDist;
+          bestIdx = i;
+        }
+      }
+      if (!used.has(bestIdx)) {
+        used.add(bestIdx);
+        picked.push(hull[bestIdx]);
+      }
+    }
+    return picked;
+  }
+
+  function buildPerimeterLoops(perimeterEdges) {
+    if (!perimeterEdges || perimeterEdges.length === 0) return [];
+    const keyOf = (p) => p.x.toFixed(3) + ',' + p.y.toFixed(3);
+    const adj = new Map();
+    const edges = [];
+    for (let i = 0; i < perimeterEdges.length; i++) {
+      const e = perimeterEdges[i];
+      if (!e || !e.p1 || !e.p2) continue;
+      const k1 = keyOf(e.p1);
+      const k2 = keyOf(e.p2);
+      if (k1 === k2) continue;
+      const idx = edges.length;
+      edges.push({ p1: e.p1, p2: e.p2, k1, k2, used: false });
+      if (!adj.has(k1)) adj.set(k1, []);
+      if (!adj.has(k2)) adj.set(k2, []);
+      adj.get(k1).push(idx);
+      adj.get(k2).push(idx);
+    }
+    const loops = [];
+    for (let i = 0; i < edges.length; i++) {
+      if (edges[i].used) continue;
+      const loop = [edges[i].p1];
+      let curKey = edges[i].k2;
+      const startKey = edges[i].k1;
+      edges[i].used = true;
+      let guard = 0;
+      while (curKey !== startKey && guard < edges.length + 2) {
+        guard++;
+        const inc = adj.get(curKey);
+        if (!inc) break;
+        let nextIdx = -1;
+        for (let j = 0; j < inc.length; j++) {
+          if (!edges[inc[j]].used) {
+            nextIdx = inc[j];
+            break;
+          }
+        }
+        if (nextIdx === -1) break;
+        const ne = edges[nextIdx];
+        ne.used = true;
+        if (ne.k1 === curKey) {
+          loop.push(ne.p1);
+          curKey = ne.k2;
+        } else {
+          loop.push(ne.p2);
+          curKey = ne.k1;
+        }
+      }
+      if (loop.length >= 3) loops.push(loop);
+    }
+    return loops;
   }
 
   function buildPolyPrismCache(appState) {
@@ -1616,17 +2066,39 @@
     // Build cell -> base edge IDs mapping once from basePoly.edges
     const cellBaseEdges = new Array(layerCells);
     for (let i = 0; i < layerCells; i++) cellBaseEdges[i] = [];
+    const perimeterEdges = [];
+    const perimVertMap = new Map();
     if (bp && Array.isArray(bp.edges)) {
       for (let i = 0; i < bp.edges.length; i++) {
         const be = bp.edges[i];
         if (be.a >= 0 && be.a < layerCells) cellBaseEdges[be.a].push(i);
         if (be.b >= 0 && be.b < layerCells) cellBaseEdges[be.b].push(i);
+        if (be.b === -1) {
+          perimeterEdges.push(be);
+          const k1 = `${Math.round(be.p1.x * 1000)},${Math.round(be.p1.y * 1000)}`;
+          if (!perimVertMap.has(k1)) perimVertMap.set(k1, be.p1);
+          const k2 = `${Math.round(be.p2.x * 1000)},${Math.round(be.p2.y * 1000)}`;
+          if (!perimVertMap.has(k2)) perimVertMap.set(k2, be.p2);
+        }
       }
     }
+
+    const perimVerts = Array.from(perimVertMap.values());
+    const outerLoops = buildPerimeterLoops(perimeterEdges);
+    const strutVerts = sampleHullStrutVerts(computeConvexHull2D(perimVerts), 10);
+    const bwHalf = Math.max(0.5, (bp && bp.boundsWidth) || 1) * 0.5;
+    const bhHalf = Math.max(0.5, (bp && bp.boundsHeight) || 1) * 0.5;
+    let maxRadiusXY = 0;
+    for (let i = 0; i < perimVerts.length; i++) {
+      const r = Math.hypot(perimVerts[i].x - bwHalf, perimVerts[i].y - bhHalf);
+      if (r > maxRadiusXY) maxRadiusXY = r;
+    }
+    if (maxRadiusXY <= 0) maxRadiusXY = Math.hypot(bwHalf, bhHalf);
 
     return {
       openEdges, adj, hasUp, hasDown, upNeighbor, downNeighbor,
       allAdjSet, planarEdgeOpenByLayer, cellBaseEdges, total, layerCells, d,
+      perimeterEdges, outerLoops, strutVerts, maxRadiusXY,
     };
   }
 
@@ -1741,25 +2213,16 @@
     return bestNb;
   }
 
-  function drawPolyBoundingPrism(ctx, proj, theme, alphaScale) {
+  function drawPolyBoundingPrism(ctx, proj, cache, theme, alphaScale, wireContrast) {
     const bp = proj.bp;
     if (!bp || !Array.isArray(bp.edges)) return;
-    const perimEdges = [];
-    const vertMap = new Map();
-    const vKey = (p) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
-
-    for (let i = 0; i < bp.edges.length; i++) {
-      const e = bp.edges[i];
-      if (e.b !== -1) continue;
-      perimEdges.push(e);
-      const k1 = vKey(e.p1);
-      if (!vertMap.has(k1)) vertMap.set(k1, e.p1);
-      const k2 = vKey(e.p2);
-      if (!vertMap.has(k2)) vertMap.set(k2, e.p2);
-    }
+    const perimEdges = (cache && cache.perimeterEdges) ? cache.perimeterEdges : [];
+    const strutVerts = (cache && cache.strutVerts) ? cache.strutVerts : [];
+    if (perimEdges.length === 0) return;
 
     const baseRgb = parseHexToRgb(theme.cubeFrame);
     const aScale = alphaScale == null ? 1 : alphaScale;
+    const cb = clamp((Number.isFinite(wireContrast) ? wireContrast : DEFAULT_WIRE_CONTRAST) - 1.0, 0, 1);
     const segs = [];
     let minZ = Infinity, maxZ = -Infinity;
 
@@ -1770,28 +2233,61 @@
       segs.push({ pa, pb, mz });
     };
 
+    const zLo = -proj.bd * 0.5 * proj.zSpread;
+    const zHi = proj.bd * 0.5 * proj.zSpread;
     for (let i = 0; i < perimEdges.length; i++) {
       const e = perimEdges[i];
-      pushSeg(proj.projectPoly(e.p1.x, e.p1.y, 0, 0), proj.projectPoly(e.p2.x, e.p2.y, 0, 0));
-      pushSeg(proj.projectPoly(e.p1.x, e.p1.y, proj.d, 0), proj.projectPoly(e.p2.x, e.p2.y, proj.d, 0));
+      pushSeg(
+        proj.projectWorld(e.p1.x - proj.bw * 0.5, e.p1.y - proj.bh * 0.5, zLo),
+        proj.projectWorld(e.p2.x - proj.bw * 0.5, e.p2.y - proj.bh * 0.5, zLo)
+      );
+      pushSeg(
+        proj.projectWorld(e.p1.x - proj.bw * 0.5, e.p1.y - proj.bh * 0.5, zHi),
+        proj.projectWorld(e.p2.x - proj.bw * 0.5, e.p2.y - proj.bh * 0.5, zHi)
+      );
     }
-    vertMap.forEach((p) => {
-      pushSeg(proj.projectPoly(p.x, p.y, 0, 0), proj.projectPoly(p.x, p.y, proj.d, 0));
-    });
+    for (let i = 0; i < strutVerts.length; i++) {
+      const p = strutVerts[i];
+      pushSeg(
+        proj.projectWorld(p.x - proj.bw * 0.5, p.y - proj.bh * 0.5, zLo),
+        proj.projectWorld(p.x - proj.bw * 0.5, p.y - proj.bh * 0.5, zHi)
+      );
+    }
 
     const zSpan = Math.max(0.01, maxZ - minZ);
     ctx.save();
     for (let i = 0; i < segs.length; i++) {
       const s = segs[i];
       const depth = (s.mz - minZ) / zSpan;
-      ctx.strokeStyle = rgbStr(baseRgb, (0.14 + depth * 0.30) * aScale);
-      ctx.lineWidth = 0.85 + depth * 0.65;
+      ctx.strokeStyle = rgbStr(baseRgb, (lerp(0.18, 0.14, cb) + depth * lerp(0.38, 0.46, cb)) * aScale);
+      ctx.lineWidth = lerp(0.9, 0.85, cb) + depth * lerp(0.7, 0.9, cb);
       ctx.beginPath();
       ctx.moveTo(s.pa.sx, s.pa.sy);
       ctx.lineTo(s.pb.sx, s.pb.sy);
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  function drawPolyLayerFloorPlate(ctx, proj, cache, z, fill, stroke, lineWidth) {
+    const bp = proj.bp;
+    const loops = (cache && cache.outerLoops) ? cache.outerLoops : [];
+    if (loops.length > 0) {
+      for (let li = 0; li < loops.length; li++) {
+        const loop = loops[li];
+        if (!loop || loop.length < 3) continue;
+        const pts = loop.map((p) => proj.projectPoly(p.x, p.y, z, 0));
+        drawPolygon(ctx, pts, fill, stroke, lineWidth);
+      }
+      return;
+    }
+    if (!bp || !Array.isArray(bp.cells)) return;
+    for (let b = 0; b < bp.cells.length; b++) {
+      const cell = bp.cells[b];
+      if (!cell || !Array.isArray(cell.vertices) || cell.vertices.length < 3) continue;
+      const pts = cell.vertices.map((v) => proj.projectPoly(v.x, v.y, z, 0));
+      drawPolygon(ctx, pts, fill, stroke, lineWidth);
+    }
   }
 
   function drawPolyCompassTriad(ctx, proj, theme) {
@@ -1802,9 +2298,7 @@
     const p0 = proj.projectWorld(ox, oy, oz);
     const axes = [
       { label: 'E', vec: [ len, 0, 0], color: theme.isLight ? '#b45309' : '#fbbf24' },
-      { label: 'W', vec: [-len * 0.55, 0, 0], color: theme.isLight ? 'rgba(44,34,24,0.4)' : 'rgba(226,232,240,0.4)' },
       { label: 'S', vec: [0,  len, 0], color: theme.isLight ? '#0369a1' : '#38bdf8' },
-      { label: 'N', vec: [0, -len * 0.55, 0], color: theme.isLight ? 'rgba(44,34,24,0.4)' : 'rgba(226,232,240,0.4)' },
       { label: 'Z+', vec: [0, 0, len], color: theme.isLight ? '#047857' : '#34d399' },
     ];
     ctx.save();
@@ -1815,7 +2309,7 @@
       const ax = axes[i];
       const p1 = proj.projectWorld(ox + ax.vec[0], oy + ax.vec[1], oz + ax.vec[2]);
       ctx.strokeStyle = ax.color;
-      ctx.lineWidth = ax.label.length === 1 && (ax.label === 'W' || ax.label === 'N') ? 1.0 : 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(p0.sx, p0.sy);
       ctx.lineTo(p1.sx, p1.sy);
@@ -1922,21 +2416,33 @@
     }
   }
 
-  function drawLuminousWires(ctx, edges, cellProj, depthFactor, appState, theme, alphaFn, outlineRgb, shaftRgb) {
+  function drawLuminousWires(ctx, edges, cellProj, depthFactor, appState, theme, alphaFn, outlineRgb, shaftRgb, wireContrast) {
     const sorted = edges.slice();
     sorted.sort((p, q) => (cellProj[p.a].camZ + cellProj[p.b].camZ) - (cellProj[q.a].camZ + cellProj[q.b].camZ));
 
-    const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+    const c = clamp((Number.isFinite(wireContrast) ? wireContrast : DEFAULT_WIRE_CONTRAST) - 1.0, 0, 1);
+    const bgRgb = parseHexToRgb(theme.bg);
+    const rawCasingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+    const casingBaseRgb = theme.isLight ? rawCasingBaseRgb : blendRgb(rawCasingBaseRgb, bgRgb, 0.5 * c);
+    const lightInkRgb = [22, 18, 14];
     const coreTintRgb = theme.isLight ? [255, 250, 240] : [255, 255, 255];
-    const coreBlend = theme.isLight ? 0.16 : 0.22;
-    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, 0.48);
+    const baseCoreBlend = theme.isLight ? 0.16 : 0.22;
+    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, lerp(0.48, 0.16, c));
     const outerW = 2.6;
+    const backW = lerp(outerW, 2.25, c);
+    const frontW = lerp(outerW, 3.25, c);
+    const coreRatio = lerp(0.55, 0.62, c);
+    const casingWireMix = lerp(0.35, 0.14, c);
+    const casingAlphaFactor = lerp(0.72, 0.94, c);
+    const haloExtraW = lerp(0, 2.6, c);
 
+    const autoLod = cellProj.length >= 125;
     const styled = [];
     for (let i = 0; i < sorted.length; i++) {
       const e = sorted[i];
-      const a = alphaFn ? Math.min(alphaFn(e.a), alphaFn(e.b)) : 1.0;
-      if (a <= 0.02) continue;
+      const aRaw = alphaFn ? alphaFn(e) : 1.0;
+      if (aRaw <= 0.015) continue;
+      const a = c > 0 ? clamp(aRaw * (1 + c * 0.35), 0, 1) : aRaw;
       const pa = cellProj[e.a];
       const pb = cellProj[e.b];
       const df = depthFactor((pa.camZ + pb.camZ) * 0.5);
@@ -1948,29 +2454,47 @@
       const edgeHm = (hmA && hmB) ? blendRgb(hmA, hmB, 0.5) : (hmA || hmB);
 
       let wireRgb;
-      let wireAlpha = (0.44 + df * 0.44) * a;
-      let lw = outerW;
+      let wireAlpha = lerp(lerp(0.44, 0.30, c), lerp(0.88, 1.00, c), df) * a;
+      let lw = lerp(backW, frontW, df);
       let isDimmed = false;
 
       if (edgeZt) {
         wireRgb = edgeZt.rgb;
         if (edgeZt.dimmed) {
-          wireAlpha = 0.09 * a;
+          wireAlpha = 0.09 * aRaw;
           isDimmed = true;
         } else if (edgeZt.focused) {
-          wireAlpha = Math.min(1, 0.96 * a);
-          lw = outerW * 1.25;
+          wireAlpha = Math.min(1, lerp(0.96, 1.0, c) * a);
+          lw = lerp(backW, frontW, df) * 1.25;
         } else {
-          wireAlpha = (0.48 + df * 0.42) * a;
+          wireAlpha = lerp(lerp(0.48, 0.34, c), lerp(0.90, 1.00, c), df) * a;
         }
       } else if (edgeHm) {
         wireRgb = edgeHm;
-        wireAlpha = (0.46 + df * 0.42) * a;
+        wireAlpha = lerp(lerp(0.46, 0.32, c), lerp(0.88, 1.00, c), df) * a;
       } else {
         wireRgb = e.vertical ? shaftRgb : defaultHorizRgb;
       }
 
-      styled.push({ pa, pb, wireRgb, wireAlpha, lw, isDimmed });
+      const isFocusedEdge = Boolean(edgeZt && edgeZt.focused);
+      if (autoLod && !isFocusedEdge && !isDimmed) {
+        wireAlpha *= lerp(0.38, 1.0, smoothstep(0.0, 0.58, df));
+      }
+
+      const casingRgb = blendRgb(casingBaseRgb, wireRgb, casingWireMix);
+      const baseCore = blendRgb(wireRgb, coreTintRgb, baseCoreBlend);
+      let coreRgb;
+      if (c > 0) {
+        let hiCore = theme.isLight
+          ? blendRgb(wireRgb, lightInkRgb, lerp(0.08, 0.34, df))
+          : blendRgb(wireRgb, [255, 255, 255], lerp(0.08, 0.50, df));
+        hiCore = blendRgb(hiCore, bgRgb, (1 - df) * 0.16);
+        coreRgb = blendRgb(baseCore, hiCore, c);
+      } else {
+        coreRgb = baseCore;
+      }
+
+      styled.push({ pa, pb, df, casingRgb, coreRgb, wireAlpha, lw, isDimmed, isFocusedEdge });
     }
 
     ctx.save();
@@ -1980,7 +2504,7 @@
     // Pass 1: dark tinted outer casings
     for (let i = 0; i < styled.length; i++) {
       const s = styled[i];
-      ctx.strokeStyle = rgbStr(blendRgb(casingBaseRgb, s.wireRgb, 0.35), s.wireAlpha * 0.72);
+      ctx.strokeStyle = rgbStr(s.casingRgb, s.wireAlpha * casingAlphaFactor);
       ctx.lineWidth = s.lw;
       ctx.beginPath();
       ctx.moveTo(s.pa.sx, s.pa.sy);
@@ -1988,12 +2512,48 @@
       ctx.stroke();
     }
 
-    // Pass 2: bright white-blended luminous inner cores
+    // Pass 2: luminous inner cores (with junction-safe overpass halos when contrast > 1.0)
     for (let i = 0; i < styled.length; i++) {
       const s = styled[i];
       if (s.isDimmed) continue;
-      ctx.strokeStyle = rgbStr(blendRgb(s.wireRgb, coreTintRgb, coreBlend), s.wireAlpha);
-      ctx.lineWidth = s.lw * 0.55;
+      if (c > 0.005 && (!autoLod || s.df >= 0.38 || s.isFocusedEdge)) {
+        const dx = s.pb.sx - s.pa.sx;
+        const dy = s.pb.sy - s.pa.sy;
+        const len = Math.hypot(dx, dy);
+        const haloW = s.lw + haloExtraW;
+        if (len > haloW * 1.15) {
+          const inset = Math.min(len * 0.26, haloW * 0.52 + 0.6);
+          const ux = dx / len;
+          const uy = dy / len;
+          const x0 = s.pa.sx + ux * inset;
+          const y0 = s.pa.sy + uy * inset;
+          const x1 = s.pb.sx - ux * inset;
+          const y1 = s.pb.sy - uy * inset;
+          const haloAlpha = clamp(c * (0.50 + 0.44 * s.df) * clamp(s.wireAlpha * 1.15, 0, 1), 0, 0.94);
+          const casingA = clamp(s.wireAlpha * casingAlphaFactor, 0, 1);
+          const restoreCasingA = clamp((casingA * haloAlpha) / Math.max(0.05, 1 - casingA * (1 - haloAlpha)), 0, 1);
+
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = rgbStr(bgRgb, haloAlpha);
+          ctx.lineWidth = haloW;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+
+          ctx.strokeStyle = rgbStr(s.casingRgb, restoreCasingA);
+          ctx.lineWidth = s.lw;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+
+          ctx.lineCap = 'round';
+        }
+      }
+
+      ctx.strokeStyle = rgbStr(s.coreRgb, s.wireAlpha);
+      ctx.lineWidth = s.lw * coreRatio;
       ctx.beginPath();
       ctx.moveTo(s.pa.sx, s.pa.sy);
       ctx.lineTo(s.pb.sx, s.pb.sy);
@@ -2008,29 +2568,39 @@
     const { maze, cube3d, bp, layerCells, d, layerSpacing, total } = getPolyMeta(appState);
     const cellStates = appState.cellStates;
     const player = appState.player || null;
-    const mode = VALID_MODES[viewState.viewMode] ? viewState.viewMode : 'xray';
+    const mode = normalizeViewMode(viewState.viewMode);
+    const wireOpacity = getWireOpacity(viewState);
+    const wireContrast = getWireContrast(viewState);
 
     ctx.clearRect(0, 0, cssW, cssH);
     viewState.hitTargets3D = [];
     if (!bp || total === 0) return;
 
-    const proj = createPolyProjector3D(cssW, cssH, bp, d, viewState);
+    const cache = buildPolyPrismCache(appState);
+    const proj = createPolyProjector3D(cssW, cssH, bp, d, viewState, {
+      screensaverFit: Boolean(appState.screensaverActive),
+      mode,
+      maxRadiusXY: cache.maxRadiusXY,
+    });
     const sp = proj.sp;
     const now = Date.now();
     const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
 
+    const playerActive = Boolean(player && player.active);
+    const goalHidden = Boolean(player && player.goalHidden);
     const startCell = (player && player.startCell != null) ? player.startCell
       : (cube3d.startCell != null ? cube3d.startCell : 0);
     const goalCell = (player && player.goalCell != null) ? player.goalCell
       : (cube3d.goalCell != null ? cube3d.goalCell : total - 1);
-    const playerCell = (player && player.active && player.posCell != null && player.posCell >= 0)
+    const playerCell = (playerActive && player.posCell != null && player.posCell >= 0)
       ? player.posCell : -1;
 
-    drawPolyBoundingPrism(ctx, proj, theme, mode === 'slice' ? 0.58 : 1.0);
-
-    const cache = buildPolyPrismCache(appState);
+    drawPolyBoundingPrism(ctx, proj, cache, theme, 1.0, wireContrast);
     const openEdges = cache.openEdges;
     const isGenerating = Boolean(maze && Array.isArray(maze.steps) && appState.stepIndex < maze.steps.length);
+    const wallPaneRgb = parseHexToRgb(theme.cubeWallPane);
+    const frameRgb = parseHexToRgb(theme.cubeFrame);
+    const activeRgb = parseHexToRgb(theme.active);
 
     // Precompute cell projections
     const cellProj = new Array(total);
@@ -2052,7 +2622,7 @@
 
     // Shared dual-pass luminous wire drawer (matching 4D Time Slice/Time Morph aesthetic)
     const drawPolyEdgeTubes = (alphaFn, outlineBase, shaftRgb) => {
-      drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, alphaFn, outlineBase, shaftRgb);
+      drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, alphaFn, outlineBase, shaftRgb, wireContrast);
     };
 
     const drawLayerFloorCells = (z, baseFillRgb, baseAlpha, strokeStr, strokeLw, includeHover) => {
@@ -2129,30 +2699,203 @@
 
     let activeAlpha = () => 1.0;
 
-    if (mode === 'cutaway') {
-      const anchor = playerCell >= 0 ? playerCell : (appState.activeCell != null && appState.activeCell >= 0 ? appState.activeCell : startCell);
-      const anchorProj = cellProj[anchor] || proj.projectWorld(0, 0, 0);
-      const anchorCamZ = anchorProj.camZ;
-      const bfs = computePolyBfsDistances(cache.adj, total, anchor, 4);
-      const immOpen = new Set(cache.adj[anchor] || []);
-      const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * sp * 2.1);
-
+    if (mode === 'walls') {
+      const sliceIdx = clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
       activeAlpha = (cid) => {
-        if (cid === anchor || immOpen.has(cid)) return 1.0;
-        if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
-        const dz = cellProj[cid].camZ - anchorCamZ;
-        const frontFactor = smoothstep(0.15, 1.35, dz);
-        const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
-        const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
-        return 0.30 - (frontFactor * coneFactor) * 0.20;
+        const z = cellProj[cid].z;
+        if (z === sliceIdx) return 1.0;
+        if (viewState.ghostNeighbors && Math.abs(z - sliceIdx) === 1) return 0.24;
+        return wireOpacity > 0.02 ? 0.14 : 0.0;
       };
 
-      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
-      const upRgb = parseHexToRgb(theme.cubeShaftUp);
-      drawPolyEdgeTubes(activeAlpha, outlineRgb, upRgb);
+      const baseFloorRgb = parseHexToRgb(theme.cubeFloor);
+      const plateFill = rgbStr(baseFloorRgb, lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity));
+      drawPolyLayerFloorPlate(ctx, proj, cache, sliceIdx, plateFill, rgbStr(frameRgb, 0.72), 1.15);
+      drawLayerFloorCells(sliceIdx, null, 0.32, null, 0, true);
 
-      // Frosted polygonal room cage around playerCell
+      // Deduplicated depth-sorted frosted-glass 3D polygon walls (0.48 * sp, non-collinear corner posts only)
+      const wallRgb = parseHexToRgb(theme.wall);
+      const wallFill = rgbStr(wallPaneRgb, theme.isLight ? 0.24 : 0.28);
+      const wallStroke = rgbStr(wallRgb, theme.isLight ? 0.68 : 0.62);
+      drawRaisedPolyWalls(ctx, proj, bp, cache.planarEdgeOpenByLayer[sliceIdx], sliceIdx, 0.48 * sp, wallFill, wallStroke, 0.85);
+
+      // 3D luminous corridor wire paths modulated by wireOpacity with off-slice dimming
+      if (wireOpacity > 0.005) {
+        let cutawayAlpha = null;
+        if (playerCell >= 0 && playerCell < total) {
+          const anchorProj = cellProj[playerCell] || proj.projectWorld(0, 0, 0);
+          const anchorCamZ = anchorProj.camZ;
+          const bfs = computePolyBfsDistances(cache.adj, total, playerCell, 4);
+          const immOpen = new Set(cache.adj[playerCell] || []);
+          const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * sp * 2.1);
+          cutawayAlpha = (cid) => {
+            if (cid === playerCell || immOpen.has(cid)) return 1.0;
+            if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
+            const dz = cellProj[cid].camZ - anchorCamZ;
+            const frontFactor = smoothstep(0.15, 1.35, dz);
+            const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
+            const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
+            return 0.30 - (frontFactor * coneFactor) * 0.20;
+          };
+        }
+        const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
+        const upRgb = parseHexToRgb(theme.cubeShaftUp);
+        drawPolyEdgeTubes((e) => {
+          const base = cutawayAlpha ? Math.min(cutawayAlpha(e.a), cutawayAlpha(e.b)) : 1.0;
+          const focusDim = (cellProj[e.a].z !== sliceIdx && cellProj[e.b].z !== sliceIdx) ? 0.65 : 1.0;
+          return shapeWireAlpha(base, wireOpacity, playerCell >= 0) * focusDim;
+        }, outlineRgb, upRgb);
+      }
+
+      // Transient generation cubes while actively generating
+      if (isGenerating) {
+        const hlSet = new Set(Array.isArray(appState.highlightCells) ? appState.highlightCells : []);
+        const activeCid = appState.activeCell != null ? appState.activeCell : -1;
+        const sortedCells = cellProj.slice().sort((a, b) => a.camZ - b.camZ);
+
+        for (let i = 0; i < sortedCells.length; i++) {
+          const p = sortedCells[i];
+          const cid = p.cid;
+          const df = depthFactor(p.camZ);
+          const st = cellStates ? cellStates[cid] : 0;
+
+          if (cid === activeCid) {
+            const isErase = appState.lastStepKind && /erase|backtrack|loop/i.test(appState.lastStepKind);
+            const col = parseHexToRgb(isErase ? theme.erase : theme.active);
+            const r = 0.26 * sp;
+            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.92, rgbStr([255, 255, 255], 0.8), 1.0);
+          } else if (hlSet.has(cid)) {
+            const col = parseHexToRgb(appState.lastStepKind && /erase|loop/i.test(appState.lastStepKind) ? theme.erase : theme.active);
+            const r = 0.20 * sp;
+            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.72, null, 0.7);
+          } else if (st >= 2 && st <= 5) {
+            const sc = theme.stateColors[st] || theme.active;
+            const r = 0.14 * sp;
+            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, parseHexToRgb(sc), 0.38 + df * 0.32, null, 0.5);
+          }
+        }
+      }
+
+      if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+        const gp = cellProj[goalCell];
+        const onSlice = gp.z === sliceIdx;
+        if (!onSlice) {
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(12, proj.scale * proj.zoom * gp.persp * sp * 0.56), 0.24);
+        }
+      }
+
+    } else if (mode === 'exploded') {
+      const activeZ = (viewState.autoFollowSlice && player && player.active && player.posCell != null && player.posCell >= 0 && player.posCell < total)
+        ? Math.floor(player.posCell / layerCells)
+        : clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
+
+      activeAlpha = (cid) => (cellProj[cid].z === activeZ ? 1.0 : 0.45);
+
+      const floorOrder = [];
+      for (let z = 0; z < d; z++) {
+        const cz = (z + 0.5 - d * 0.5) * sp * proj.zSpread;
+        floorOrder.push({ z, camZ: proj.projectWorld(0, 0, cz).camZ });
+      }
+      floorOrder.sort((a, b) => a.camZ - b.camZ);
+
+      // Glowing vertical shaft beams
+      const shaftRgb = parseHexToRgb(theme.cubeShaftUp);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < openEdges.length; i++) {
+        const e = openEdges[i];
+        if (!e.vertical) continue;
+        const pa = cellProj[e.a];
+        const pb = cellProj[e.b];
+        const isActivePair = (e.az === activeZ || e.bz === activeZ);
+        const alpha = isActivePair ? 0.76 : 0.34;
+        ctx.strokeStyle = rgbStr(shaftRgb, alpha);
+        ctx.lineWidth = isActivePair ? 2.6 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
+        ctx.stroke();
+        ctx.strokeStyle = rgbStr([255, 255, 255], alpha * 0.45);
+        ctx.lineWidth = isActivePair ? 1.0 : 0.6;
+        ctx.beginPath();
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const floorRgb = parseHexToRgb(theme.cubeFloor);
+      const wallRgb = parseHexToRgb(theme.wall);
+
+      for (let fi = 0; fi < floorOrder.length; fi++) {
+        const z = floorOrder[fi].z;
+        const isAct = z === activeZ;
+
+        // Translucent unified polygonal layer plates
+        drawPolyLayerFloorPlate(
+          ctx, proj, cache, z,
+          rgbStr(floorRgb, isAct ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13)),
+          isAct ? rgbStr(activeRgb, 0.78) : rgbStr(frameRgb, 0.32),
+          isAct ? 1.4 : 0.75
+        );
+        drawLayerFloorCells(z, null, isAct ? 0.32 : 0.18, null, 0, false);
+
+        // L0.. label
+        const lblPt = proj.projectPoly(-0.32, bp.boundsHeight * 0.5, z, 0);
+        ctx.save();
+        ctx.font = `${isAct ? 700 : 600} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        ctx.fillStyle = isAct ? theme.active : rgbStr(parseHexToRgb(theme.cubeText), 0.65);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`L${z}`, lblPt.sx, lblPt.sy);
+        ctx.restore();
+
+        // Deduplicated frosted-glass 3D polygon walls on EVERY stack
+        const wHeight = (isAct ? 0.42 : 0.36) * sp;
+        const wFill = rgbStr(wallPaneRgb, isAct ? 0.32 : 0.18);
+        const wStroke = rgbStr(wallRgb, isAct ? 0.70 : 0.46);
+        drawRaisedPolyWalls(ctx, proj, bp, cache.planarEdgeOpenByLayer[z], z, wHeight, wFill, wStroke, 0.85);
+      }
+
+      if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+        const gp = cellProj[goalCell];
+        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * sp * 0.56), 0.18);
+      }
+
+    } else {
+      // ── nowalls mode (combined Cutaway + X-Ray with wireOpacity slider) ───
+      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
+      const shaftUpRgb = parseHexToRgb(theme.cubeShaftUp);
+
       if (playerCell >= 0 && playerCell < total) {
+        const anchorProj = cellProj[playerCell] || proj.projectWorld(0, 0, 0);
+        const anchorCamZ = anchorProj.camZ;
+        const bfs = computePolyBfsDistances(cache.adj, total, playerCell, 4);
+        const immOpen = new Set(cache.adj[playerCell] || []);
+        const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * sp * 2.1);
+
+        const cutawayAlpha = (cid) => {
+          if (cid === playerCell || immOpen.has(cid)) return 1.0;
+          if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
+          const dz = cellProj[cid].camZ - anchorCamZ;
+          const frontFactor = smoothstep(0.15, 1.35, dz);
+          const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
+          const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
+          return 0.30 - (frontFactor * coneFactor) * 0.20;
+        };
+
+        // Entities keep Cutaway focus regardless of wireOpacity
+        activeAlpha = cutawayAlpha;
+
+        if (wireOpacity > 0.005) {
+          drawPolyEdgeTubes(
+            (e) => shapeWireAlpha(Math.min(cutawayAlpha(e.a), cutawayAlpha(e.b)), wireOpacity, true),
+            outlineRgb,
+            shaftUpRgb
+          );
+        }
+
+        // Frosted polygonal room cage around playerCell
         const pz = Math.floor(playerCell / layerCells);
         const pBase = playerCell - pz * layerCells;
         const pCell = bp.cells[pBase];
@@ -2229,206 +2972,67 @@
           ctx.stroke();
           ctx.restore();
         }
-      }
 
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(18, proj.scale * proj.zoom * gp.persp * sp * 0.85), 0.72);
-      }
-
-    } else if (mode === 'slice') {
-      const sliceIdx = clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
-      activeAlpha = (cid) => {
-        const z = cellProj[cid].z;
-        if (z === sliceIdx) return 1.0;
-        if (viewState.ghostNeighbors && Math.abs(z - sliceIdx) === 1) return 0.18;
-        return 0.0;
-      };
-
-      // Ghost outer outlines on sliceIdx ± 1
-      if (viewState.ghostNeighbors) {
-        const gStroke = rgbStr(parseHexToRgb(theme.cubeFrame), 0.24);
-        if (sliceIdx - 1 >= 0) drawLayerPerimOutline(sliceIdx - 1, gStroke, 0.9);
-        if (sliceIdx + 1 < d) drawLayerPerimOutline(sliceIdx + 1, gStroke, 0.9);
-      }
-
-      // Seamless filled polygon floor cells on Z = sliceIdx
-      const baseFloorRgb = parseHexToRgb(theme.cubeFloor);
-      drawLayerFloorCells(sliceIdx, baseFloorRgb, 0.72, null, 0, true);
-      drawLayerPerimOutline(sliceIdx, rgbStr(parseHexToRgb(theme.cubeFrame), 0.62), 1.0);
-
-      // Deduplicated depth-sorted raised 3D polygon walls (0.42 * sp, non-collinear corner posts only)
-      const wallRgb = parseHexToRgb(theme.wall);
-      const wallFill = rgbStr(scaleRgb(wallRgb, theme.isLight ? 0.72 : 0.45), 0.78);
-      const wallStroke = rgbStr(wallRgb, 0.85);
-      drawRaisedPolyWalls(ctx, proj, bp, cache.planarEdgeOpenByLayer[sliceIdx], sliceIdx, 0.42 * sp, wallFill, wallStroke, 0.8);
-
-      // ▲/▼/◆ vertical shaft glyphs
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (let b = 0; b < layerCells; b++) {
-        const cid = sliceIdx * layerCells + b;
-        const hasU = cache.hasUp[cid];
-        const hasD = cache.hasDown[cid];
-        if (!hasU && !hasD) continue;
-        const p = cellProj[cid];
-        ctx.font = `700 ${Math.round(clamp(proj.scale * proj.zoom * p.persp * sp * 0.34, 8, 16))}px ui-sans-serif, system-ui, sans-serif`;
-        if (hasU && hasD) {
-          ctx.fillStyle = theme.isLight ? '#0369a1' : '#7dd3fc';
-          ctx.fillText('◆', p.sx, p.sy);
-        } else if (hasU) {
-          ctx.fillStyle = theme.cubeShaftUp;
-          ctx.fillText('▲', p.sx, p.sy);
-        } else {
-          ctx.fillStyle = theme.cubeShaftDown;
-          ctx.fillText('▼', p.sx, p.sy);
+        if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+          const gp = cellProj[goalCell];
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * sp * 0.56), 0.18);
         }
-      }
-      ctx.restore();
+      } else {
+        activeAlpha = () => 1.0;
 
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        const onSlice = gp.z === sliceIdx;
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(16, proj.scale * proj.zoom * gp.persp * sp * 0.8), onSlice ? 0.85 : 0.45);
-      }
+        if (wireOpacity > 0.005) {
+          drawPolyEdgeTubes(() => wireOpacity, outlineRgb, shaftUpRgb);
+        }
 
-    } else if (mode === 'exploded') {
-      const activeZ = (viewState.autoFollowSlice && player && player.active && player.posCell != null && player.posCell >= 0 && player.posCell < total)
-        ? Math.floor(player.posCell / layerCells)
-        : clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
+        // Transient generation cubes ONLY while actively generating
+        if (isGenerating) {
+          const hlSet = new Set(Array.isArray(appState.highlightCells) ? appState.highlightCells : []);
+          const activeCid = appState.activeCell != null ? appState.activeCell : -1;
+          const sortedCells = cellProj.slice().sort((a, b) => a.camZ - b.camZ);
 
-      activeAlpha = (cid) => (cellProj[cid].z === activeZ ? 1.0 : 0.45);
+          for (let i = 0; i < sortedCells.length; i++) {
+            const p = sortedCells[i];
+            const cid = p.cid;
+            const df = depthFactor(p.camZ);
+            const st = cellStates ? cellStates[cid] : 0;
 
-      const floorOrder = [];
-      for (let z = 0; z < d; z++) {
-        const cz = (z + 0.5 - d * 0.5) * sp * proj.zSpread;
-        floorOrder.push({ z, camZ: proj.projectWorld(0, 0, cz).camZ });
-      }
-      floorOrder.sort((a, b) => a.camZ - b.camZ);
-
-      // Glowing vertical shaft beams
-      const shaftRgb = parseHexToRgb(theme.cubeShaftUp);
-      ctx.save();
-      for (let i = 0; i < openEdges.length; i++) {
-        const e = openEdges[i];
-        if (!e.vertical) continue;
-        const pa = cellProj[e.a];
-        const pb = cellProj[e.b];
-        const isActivePair = (e.az === activeZ || e.bz === activeZ);
-        const alpha = isActivePair ? 0.76 : 0.34;
-        ctx.strokeStyle = rgbStr(shaftRgb, alpha);
-        ctx.lineWidth = isActivePair ? 2.6 : 1.5;
-        ctx.beginPath();
-        ctx.moveTo(pa.sx, pa.sy);
-        ctx.lineTo(pb.sx, pb.sy);
-        ctx.stroke();
-        ctx.strokeStyle = rgbStr([255, 255, 255], alpha * 0.45);
-        ctx.lineWidth = isActivePair ? 1.0 : 0.6;
-        ctx.beginPath();
-        ctx.moveTo(pa.sx, pa.sy);
-        ctx.lineTo(pb.sx, pb.sy);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      const floorRgb = parseHexToRgb(theme.cubeFloor);
-      const wallRgb = parseHexToRgb(theme.wall);
-      const frameRgb = parseHexToRgb(theme.cubeFrame);
-
-      for (let fi = 0; fi < floorOrder.length; fi++) {
-        const z = floorOrder[fi].z;
-        const isAct = z === activeZ;
-
-        // Translucent filled polygonal layer plates
-        drawLayerFloorCells(z, floorRgb, isAct ? 0.46 : 0.22, null, 0, false);
-        drawLayerPerimOutline(
-          z,
-          rgbStr(isAct ? parseHexToRgb(theme.active) : frameRgb, isAct ? 0.85 : 0.38),
-          isAct ? 1.5 : 0.9
-        );
-
-        // L0.. label
-        const lblPt = proj.projectPoly(-0.32, 0, z, 0);
-        ctx.save();
-        ctx.font = `700 ${isAct ? 12 : 10}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-        ctx.fillStyle = isAct ? theme.active : rgbStr(parseHexToRgb(theme.cubeText), 0.65);
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`L${z}`, lblPt.sx, lblPt.sy);
-        ctx.restore();
-
-        // Deduplicated raised 3D polygon walls on EVERY stack (active full-clarity, non-active translucent)
-        const wHeight = (isAct ? 0.42 : 0.36) * sp;
-        const wFill = rgbStr(scaleRgb(wallRgb, theme.isLight ? 0.72 : 0.42), isAct ? 0.68 : 0.36);
-        const wStroke = rgbStr(wallRgb, isAct ? 0.80 : 0.54);
-        drawRaisedPolyWalls(ctx, proj, bp, cache.planarEdgeOpenByLayer[z], z, wHeight, wFill, wStroke, isAct ? 0.75 : 0.65);
-      }
-
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(18, proj.scale * proj.zoom * gp.persp * sp * 0.8), 0.68);
-      }
-
-    } else {
-      // ── xray mode ──────────────────────────────────────────────────────────
-      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
-      const shaftUpRgb = parseHexToRgb(theme.cubeShaftUp);
-      drawPolyEdgeTubes(null, outlineRgb, shaftUpRgb);
-
-      // Transient generation cubes ONLY while actively generating (zero finalized center cubes!)
-      if (isGenerating) {
-        const hlSet = new Set(Array.isArray(appState.highlightCells) ? appState.highlightCells : []);
-        const activeCid = appState.activeCell != null ? appState.activeCell : -1;
-        const sortedCells = cellProj.slice().sort((a, b) => a.camZ - b.camZ);
-
-        for (let i = 0; i < sortedCells.length; i++) {
-          const p = sortedCells[i];
-          const cid = p.cid;
-          const df = depthFactor(p.camZ);
-          const st = cellStates ? cellStates[cid] : 0;
-
-          if (cid === activeCid) {
-            const isErase = appState.lastStepKind && /erase|backtrack|loop/i.test(appState.lastStepKind);
-            const col = parseHexToRgb(isErase ? theme.erase : theme.active);
-            const r = 0.26 * sp;
-            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.92, rgbStr([255, 255, 255], 0.8), 1.0);
-          } else if (hlSet.has(cid)) {
-            const col = parseHexToRgb(appState.lastStepKind && /erase|loop/i.test(appState.lastStepKind) ? theme.erase : theme.active);
-            const r = 0.20 * sp;
-            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.72, null, 0.7);
-          } else if (st >= 2 && st <= 5) {
-            const sc = theme.stateColors[st] || theme.active;
-            const r = 0.14 * sp;
-            drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, parseHexToRgb(sc), 0.38 + df * 0.32, null, 0.5);
+            if (cid === activeCid) {
+              const isErase = appState.lastStepKind && /erase|backtrack|loop/i.test(appState.lastStepKind);
+              const col = parseHexToRgb(isErase ? theme.erase : theme.active);
+              const r = 0.26 * sp;
+              drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.92, rgbStr([255, 255, 255], 0.8), 1.0);
+            } else if (hlSet.has(cid)) {
+              const col = parseHexToRgb(appState.lastStepKind && /erase|loop/i.test(appState.lastStepKind) ? theme.erase : theme.active);
+              const r = 0.20 * sp;
+              drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, col, 0.72, null, 0.7);
+            } else if (st >= 2 && st <= 5) {
+              const sc = theme.stateColors[st] || theme.active;
+              const r = 0.14 * sp;
+              drawShadedCube(ctx, proj, p.wx, p.wy, p.wz, r, r, r, parseHexToRgb(sc), 0.38 + df * 0.32, null, 0.5);
+            }
           }
+        } else if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+          const gp = cellProj[goalCell];
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * sp * 0.56), 0.18);
         }
       }
     }
 
     // ── BFS 3D Solution Spline ──────────────────────────────────────────────
     const optimal = cube3d.optimalCells;
-    if (appState.showSolution && Array.isArray(optimal) && optimal.length >= 2) {
-      const baseLw = Math.max(2.2, proj.scale * proj.zoom * sp * 0.12);
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i < optimal.length; i++) {
-        const cid = optimal[i];
-        if (cid < 0 || cid >= total) continue;
-        const p = cellProj[cid];
-        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
-        else ctx.lineTo(p.sx, p.sy);
-      }
-      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.28)' : 'rgba(16, 185, 129, 0.30)';
-      ctx.lineWidth = baseLw * 2.4;
-      ctx.stroke();
-      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.94)' : 'rgba(52, 211, 153, 0.92)';
-      ctx.lineWidth = baseLw;
-      ctx.stroke();
-      ctx.restore();
+    const solutionPreview = Boolean(appState.showSolution && Array.isArray(optimal) && optimal.length >= 2);
+    if (solutionPreview) {
+      const baseLw = clamp(proj.scale * proj.zoom * sp * 0.065, 2.0, 4.0);
+      drawSolutionSpline3D(ctx, () => {
+        let started = false;
+        for (let i = 0; i < optimal.length; i++) {
+          const cid = optimal[i];
+          if (cid < 0 || cid >= total) continue;
+          const p = cellProj[cid];
+          if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+          else ctx.lineTo(p.sx, p.sy);
+        }
+      }, baseLw, theme.isLight);
     }
 
     // ── Orange Breadcrumb Trail ─────────────────────────────────────────────
@@ -2443,7 +3047,7 @@
         const prev = visitedOrder[i - 1];
         const cur = visitedOrder[i];
         if (prev < 0 || prev >= total || cur < 0 || cur >= total) continue;
-        if (mode === 'slice' && Math.max(activeAlpha(prev), activeAlpha(cur)) < 0.5) continue;
+        if (mode === 'walls' && wireOpacity <= 0.02 && Math.max(activeAlpha(prev), activeAlpha(cur)) < 0.5) continue;
         const pk = prev < cur ? `${prev}|${cur}` : `${cur}|${prev}`;
         if (!cache.allAdjSet.has(pk)) continue;
         const pa = cellProj[prev];
@@ -2511,8 +3115,15 @@
 
     // ── Entities (depth-sorted ascending camZ) ──────────────────────────────
     const entities = [];
-    if (startCell >= 0 && startCell < total) entities.push({ kind: 'start', cid: startCell, camZ: cellProj[startCell].camZ - 0.01 });
-    if (goalCell >= 0 && goalCell < total) entities.push({ kind: 'goal', cid: goalCell, camZ: cellProj[goalCell].camZ });
+    const showStartEntity = startCell >= 0 && startCell < total && (playerActive
+      ? (((player.moves || 0) > 0 || solutionPreview) && startCell !== playerCell)
+      : solutionPreview);
+    const showGoalEntity = goalCell >= 0 && goalCell < total && (playerActive ? !goalHidden : solutionPreview);
+    if (showStartEntity) entities.push({ kind: 'start', cid: startCell, camZ: cellProj[startCell].camZ - 0.01 });
+    if (showGoalEntity) entities.push({ kind: 'goal', cid: goalCell, camZ: cellProj[goalCell].camZ });
+    if (gCtx.sealedSet && gCtx.sealedSet.size > 0) {
+      gCtx.sealedSet.forEach((cid) => { if (cid >= 0 && cid < total) entities.push({ kind: 'sealed', cid, camZ: cellProj[cid].camZ - 0.025 }); });
+    }
     if (gCtx.chalkSet && gCtx.chalkSet.size > 0) {
       gCtx.chalkSet.forEach((cid) => { if (cid >= 0 && cid < total) entities.push({ kind: 'chalk', cid, camZ: cellProj[cid].camZ - 0.02 }); });
     }
@@ -2544,17 +3155,28 @@
       const { wx, wy, wz } = p;
 
       if (ent.kind === 'start') {
-        const a = Math.max(0.25, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
-        const r = 0.28 * sp;
-        drawWireframeCube(ctx, proj, wx, wy, wz, r, r, r, rgbStr([16, 185, 129], a * 0.9), 1.6);
+        const a = Math.max(playerActive ? 0.25 : 0.88, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1) * (playerActive ? 0.82 : 0.96);
+        drawStartBeacon3D(ctx, proj, wx, wy, wz, sp, theme, a);
       } else if (ent.kind === 'goal') {
-        const a = Math.max(0.45, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
+        const a = Math.max(playerActive ? 0.45 : 0.9, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
         const gr = (0.26 + pulse * 0.03) * sp;
-        if (gCtx.goalLocked) {
+        if (playerActive && gCtx.goalLocked) {
           drawLockedOctahedron(ctx, proj, wx, wy, wz, gr, a, theme.isLight);
         } else {
-          drawOctahedron(ctx, proj, wx, wy, wz, gr, [251, 191, 36], a, rgbStr([255, 251, 235], a));
+          const pScaleG = proj.scale * proj.zoom * p.persp * sp;
+          drawBeaconHalo(ctx, p, [251, 191, 36], Math.max(12, pScaleG * 0.62), a * 0.36);
+          drawEquatorialRing3D(
+            ctx, proj, wx, wy, wz, 0.33 * sp,
+            null,
+            theme.isLight ? rgbStr([146, 64, 14], a * 0.42) : rgbStr([254, 243, 199], a * 0.50),
+            1.15
+          );
+          const gStroke = theme.isLight ? rgbStr([146, 64, 14], a * 0.85) : rgbStr([255, 251, 235], a * 0.90);
+          drawOctahedron(ctx, proj, wx, wy, wz, gr, [251, 191, 36], a, gStroke);
         }
+      } else if (ent.kind === 'sealed') {
+        if (gCtx.fogEnabled && gCtx.fogState(ent.cid) === 0) continue;
+        drawSealedMark(ctx, p.sx, p.sy, clamp(proj.scale * proj.zoom * p.persp * sp * 0.24, 5, 13), Math.max(0.35, baseAlpha) * 0.82, theme.isLight);
       } else if (ent.kind === 'chalk') {
         if (gCtx.fogEnabled && gCtx.fogState(ent.cid) === 0) continue;
         drawChalkRing3D(ctx, p, clamp(proj.scale * proj.zoom * p.persp * sp * 0.26, 6, 16), theme.isLight);
@@ -2567,7 +3189,7 @@
         drawGhostOrb(ctx, p.sx, p.sy, clamp(proj.scale * proj.zoom * p.persp * sp * 0.24, 6, 14), pulse, theme.isLight);
       } else if (ent.kind === 'potion') {
         if (gCtx.fogEnabled && fogFactor <= 0.01) continue;
-        const a = (mode === 'slice' ? baseAlpha : Math.max(0.2, baseAlpha)) * fogFactor;
+        const a = (mode === 'walls' ? baseAlpha : Math.max(0.2, baseAlpha)) * fogFactor;
         if (a > 0.05) {
           const r = 0.17 * sp;
           const pt = drawShadedCube(ctx, proj, wx, wy, wz, r, r, r, [16, 185, 129], a, rgbStr([209, 250, 229], a * 0.8), 0.9);
@@ -2583,9 +3205,17 @@
         }
       } else if (ent.kind === 'enemy') {
         if (gCtx.fogEnabled && fogFactor <= 0.01) continue;
-        const a = (mode === 'slice' ? baseAlpha : Math.max(0.22, baseAlpha)) * fogFactor;
+        const a = (mode === 'walls' ? baseAlpha : Math.max(0.22, baseAlpha)) * fogFactor;
         if (a > 0.05) {
           const eKind = getEnemyKind(ent.enemy);
+          if (eKind === 'guardian') {
+            const gr = clamp(proj.scale * proj.zoom * p.persp * sp * 0.34, 9, 22);
+            drawGuardianCrest3D(ctx, p, gr, pulse, Boolean(ent.enemy && ent.enemy.chargeTelegraph), a, theme);
+            if (ent.enemy && ent.enemy.maxHp > 0 && ent.enemy.hp < ent.enemy.maxHp) {
+              const bw = clamp(proj.scale * proj.zoom * p.persp * sp * 0.66, 24, 46);
+              drawHpBar(ctx, p.sx, p.sy - gr - 9, bw, 4.5, ent.enemy.hp, ent.enemy.maxHp, theme);
+            }
+          } else {
           let col = [239, 68, 68];
           let r = 0.21 * sp;
           let stroke = rgbStr([254, 202, 202], a * 0.8);
@@ -2607,6 +3237,7 @@
             const bw = clamp(proj.scale * proj.zoom * p.persp * sp * 0.52, 18, 36);
             drawHpBar(ctx, pt.sx, pt.sy - bw * 0.65, bw, 4, ent.enemy.hp, ent.enemy.maxHp, theme);
           }
+          }
         }
       } else if (ent.kind === 'player') {
         let pCol = parseHexToRgb(theme.active);
@@ -2621,6 +3252,7 @@
           pCol = [52, 211, 153];
         }
         const r = 0.24 * sp;
+        drawBeaconHalo(ctx, p, pCol, Math.max(14, proj.scale * proj.zoom * p.persp * sp * 0.56), 0.52);
         const pt = drawShadedCube(ctx, proj, wx, wy, wz, r, r, r, pCol, 1.0, 'rgba(255,255,255,0.9)', 1.25);
         if (pt && player.rpgEnabled) {
           const bw = clamp(proj.scale * proj.zoom * p.persp * sp * 0.62, 24, 44);
@@ -2638,7 +3270,9 @@
       }
     }
 
-    drawPolyCompassTriad(ctx, proj, theme);
+    if (!appState.screensaverActive) {
+      drawPolyCompassTriad(ctx, proj, theme);
+    }
   }
 
   // ── Main 3D Renderer (Contract B) ─────────────────────────────────────────
@@ -2657,24 +3291,34 @@
     const maze = appState.maze || {};
     const cube3d = maze.cube3d || {};
     const player = appState.player || null;
-    const mode = VALID_MODES[viewState.viewMode] ? viewState.viewMode : 'xray';
+    const mode = normalizeViewMode(viewState.viewMode);
+    const wireOpacity = getWireOpacity(viewState);
+    const wireContrast = getWireContrast(viewState);
 
     ctx.clearRect(0, 0, cssW, cssH);
     viewState.hitTargets3D = [];
 
-    const proj = createProjector(cssW, cssH, w, h, d, viewState);
+    const proj = createProjector(cssW, cssH, w, h, d, viewState, {
+      screensaverFit: Boolean(appState.screensaverActive),
+      mode,
+    });
     const now = Date.now();
     const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
 
+    const playerActive = Boolean(player && player.active);
+    const goalHidden = Boolean(player && player.goalHidden);
     const startCell = (player && player.startCell != null) ? player.startCell
       : (cube3d.startCell != null ? cube3d.startCell : 0);
     const goalCell = (player && player.goalCell != null) ? player.goalCell
       : (cube3d.goalCell != null ? cube3d.goalCell : total - 1);
-    const playerCell = (player && player.active && player.posCell != null && player.posCell >= 0)
+    const playerCell = (playerActive && player.posCell != null && player.posCell >= 0)
       ? player.posCell : -1;
 
     // Bounding wireframe
-    drawBoundingCube(ctx, proj, theme, mode === 'slice' ? 0.6 : 1.0);
+    drawBoundingCube(ctx, proj, theme, 1.0, wireContrast);
+    const wallPaneRgb = parseHexToRgb(theme.cubeWallPane);
+    const frameRgb = parseHexToRgb(theme.cubeFrame);
+    const activeRgb = parseHexToRgb(theme.active);
 
     // Precompute cell coordinates projection depths
     const cellProj = new Array(total);
@@ -2697,99 +3341,7 @@
     const cellAlphaFn = (cid) => 1.0;
     let activeAlpha = cellAlphaFn;
 
-    if (mode === 'cutaway') {
-      const anchor = playerCell >= 0 ? playerCell : (appState.activeCell != null ? appState.activeCell : startCell);
-      const anchorProj = cellProj[anchor] || proj.projectWorld(0, 0, 0);
-      const anchorCamZ = anchorProj.camZ;
-      const bfs = computeBfsDistances(walls3d, w, h, d, anchor, 4);
-      const immOpen = new Set();
-      if (walls3d && anchor >= 0 && anchor < total) {
-        const nb = getOpenNeighbors3D(walls3d, w, h, d, anchor);
-        for (let i = 0; i < nb.length; i++) {
-          if (nb[i].open && nb[i].neighbor >= 0) immOpen.add(nb[i].neighbor);
-        }
-      }
-
-      const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * 2.1);
-
-      activeAlpha = (cid) => {
-        if (cid === anchor || immOpen.has(cid)) return 1.0;
-        if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
-        const dz = cellProj[cid].camZ - anchorCamZ;
-        const frontFactor = smoothstep(0.15, 1.35, dz);
-        const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
-        const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
-        return 0.30 - (frontFactor * coneFactor) * 0.20;
-      };
-
-      // Sleek dual-pass luminous wires (matching 4D Time Slice/Time Morph aesthetic)
-      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
-      const upRgb = parseHexToRgb(theme.cubeShaftUp);
-      drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, activeAlpha, outlineRgb, upRgb);
-
-      // Local player room cage (frosted closed wall panes, deduplicated wireframe edges)
-      if (playerCell >= 0 && walls3d) {
-        const { x, y, z } = cellToCoord(playerCell, w, h);
-        const mask = walls3d[playerCell];
-        const x0 = x - w * 0.5, x1 = x0 + 1;
-        const y0 = y - h * 0.5, y1 = y0 + 1;
-        const z0 = (z - d * 0.5) * proj.zSpread, z1 = z0 + 1;
-        const eps = 0.004;
-        const wallDefs = [
-          { bit: WALL3_NORTH, pts: [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], fillPts: [[x0-eps,y0,z0-eps],[x1+eps,y0,z0-eps],[x1+eps,y0,z1+eps],[x0-eps,y0,z1+eps]] },
-          { bit: WALL3_SOUTH, pts: [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y1,z0-eps],[x1+eps,y1,z0-eps],[x1+eps,y1,z1+eps],[x0-eps,y1,z1+eps]] },
-          { bit: WALL3_WEST,  pts: [[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]], fillPts: [[x0,y0-eps,z0-eps],[x0,y1+eps,z0-eps],[x0,y1+eps,z1+eps],[x0,y0-eps,z1+eps]] },
-          { bit: WALL3_EAST,  pts: [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]], fillPts: [[x1,y0-eps,z0-eps],[x1,y1+eps,z0-eps],[x1,y1+eps,z1+eps],[x1,y0-eps,z1+eps]] },
-          { bit: WALL3_UP,    pts: [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y0-eps,z1],[x1+eps,y0-eps,z1],[x1+eps,y1+eps,z1],[x0-eps,y1+eps,z1]] },
-          { bit: WALL3_DOWN,  pts: [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]], fillPts: [[x0-eps,y0-eps,z0],[x1+eps,y0-eps,z0],[x1+eps,y1+eps,z0],[x0-eps,y1+eps,z0]] },
-        ];
-        const paneItems = [];
-        const uniqueEdges = new Map();
-        const ptKey = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)},${Math.round(p[2] * 1000)}`;
-        for (let i = 0; i < wallDefs.length; i++) {
-          const wd = wallDefs[i];
-          if ((mask & wd.bit) === 0) continue;
-          const ppts = wd.fillPts.map((p) => proj.projectWorld(p[0], p[1], p[2]));
-          const camZ = (ppts[0].camZ + ppts[1].camZ + ppts[2].camZ + ppts[3].camZ) * 0.25;
-          paneItems.push({ ppts, camZ });
-          for (let j = 0; j < 4; j++) {
-            const a = wd.pts[j];
-            const b = wd.pts[(j + 1) % 4];
-            const ka = ptKey(a);
-            const kb = ptKey(b);
-            const ek = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-            if (!uniqueEdges.has(ek)) {
-              uniqueEdges.set(ek, [proj.projectWorld(a[0], a[1], a[2]), proj.projectWorld(b[0], b[1], b[2])]);
-            }
-          }
-        }
-        paneItems.sort((a, b) => a.camZ - b.camZ);
-        for (let i = 0; i < paneItems.length; i++) {
-          drawPolygon(ctx, paneItems[i].ppts, theme.cubeWallPane, null, 0);
-        }
-        if (uniqueEdges.size > 0) {
-          const paneStroke = theme.isLight ? 'rgba(100, 78, 52, 0.55)' : 'rgba(148, 163, 184, 0.55)';
-          ctx.save();
-          ctx.strokeStyle = paneStroke;
-          ctx.lineWidth = 1.1;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          uniqueEdges.forEach((seg) => {
-            ctx.moveTo(seg[0].sx, seg[0].sy);
-            ctx.lineTo(seg[1].sx, seg[1].sy);
-          });
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-
-      // Subtle Goal beacon halo always visible
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(18, proj.scale * proj.zoom * gp.persp * 0.85), 0.72);
-      }
-
-    } else if (mode === 'slice') {
+    if (mode === 'walls') {
       const axis = (viewState.sliceAxis === 'x' || viewState.sliceAxis === 'y') ? viewState.sliceAxis : 'z';
       const maxIdx = axis === 'z' ? d - 1 : axis === 'y' ? h - 1 : w - 1;
       const sliceIdx = clamp(Math.round(viewState.sliceIndex || 0), 0, maxIdx);
@@ -2811,30 +3363,18 @@
       activeAlpha = (cid) => {
         const a = getAxisCoord(cid);
         if (a === sliceIdx) return 1.0;
-        if (viewState.ghostNeighbors && Math.abs(a - sliceIdx) === 1) return 0.18;
-        return 0.0;
+        if (viewState.ghostNeighbors && Math.abs(a - sliceIdx) === 1) return 0.24;
+        return wireOpacity > 0.02 ? 0.14 : 0.0;
       };
 
-      // Ghost neighbor layers (±1): single light translucent outer plate
-      if (viewState.ghostNeighbors) {
-        const gFill = rgbStr(parseHexToRgb(theme.cubeFloor), 0.16);
-        const gStroke = rgbStr(parseHexToRgb(theme.cubeFrame), 0.22);
-        const ghostOffsets = [-1, 1];
-        for (let g = 0; g < ghostOffsets.length; g++) {
-          const gi = sliceIdx + ghostOffsets[g];
-          if (gi < 0 || gi > maxIdx) continue;
-          drawSlicePlaneQuad(ctx, proj, axis, gi, 0, cols, 0, rows, gFill, gStroke, 0.85, 0);
-        }
-      }
-
       const wallRgb = parseHexToRgb(theme.wall);
-      const wallFill = rgbStr(scaleRgb(wallRgb, theme.isLight ? 0.72 : 0.45), 0.78);
-      const wallStroke = rgbStr(wallRgb, 0.85);
+      const wallFill = rgbStr(wallPaneRgb, theme.isLight ? 0.24 : 0.28);
+      const wallStroke = rgbStr(wallRgb, theme.isLight ? 0.68 : 0.62);
       const baseFloorRgb = parseHexToRgb(theme.cubeFloor);
-      const plateBorder = rgbStr(parseHexToRgb(theme.cubeFrame), 0.62);
+      const plateBorder = rgbStr(frameRgb, 0.72);
 
       // 1. One continuous translucent slice base plate
-      drawSlicePlaneQuad(ctx, proj, axis, sliceIdx, 0, cols, 0, rows, rgbStr(baseFloorRgb, 0.72), plateBorder, 1.0, 0);
+      drawSlicePlaneQuad(ctx, proj, axis, sliceIdx, 0, cols, 0, rows, rgbStr(baseFloorRgb, lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity)), plateBorder, 1.15, 0);
 
       // 2. Seamless per-cell tinted fills (only for special tints) + focused Chaos outer boundary
       const focusEdges = [];
@@ -2895,165 +3435,46 @@
         ctx.restore();
       }
 
-      // 3. Deduplicated + collinear-merged raised walls
+      // 3. Deduplicated + collinear-merged frosted-glass raised walls
       if (walls3d) {
-        drawMergedLayerWalls(ctx, proj, walls3d, w, h, d, axis, sliceIdx, 0.42, wallFill, wallStroke, 0.8);
+        drawMergedLayerWalls(ctx, proj, walls3d, w, h, d, axis, sliceIdx, 0.48, wallFill, wallStroke, 0.85);
+      }
 
-        // 4. Shaft portal glyphs (▲, ▼, ◆) for passages perpendicular to the slice axis
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        for (let v = 0; v < rows; v++) {
-          for (let u = 0; u < cols; u++) {
-            const cid = sliceUvToCell(u, v);
-            if (cid < 0) continue;
-            const p = cellProj[cid];
-            const mask = walls3d[cid];
-            let hasPos, hasNeg;
-            if (axis === 'z') {
-              hasPos = (mask & WALL3_UP) === 0 && p.z + 1 < d;
-              hasNeg = (mask & WALL3_DOWN) === 0 && p.z - 1 >= 0;
-            } else if (axis === 'y') {
-              hasPos = (mask & WALL3_SOUTH) === 0 && p.y + 1 < h;
-              hasNeg = (mask & WALL3_NORTH) === 0 && p.y - 1 >= 0;
-            } else {
-              hasPos = (mask & WALL3_EAST) === 0 && p.x + 1 < w;
-              hasNeg = (mask & WALL3_WEST) === 0 && p.x - 1 >= 0;
-            }
-            if (hasPos || hasNeg) {
-              ctx.font = `700 ${Math.round(clamp(proj.scale * proj.zoom * p.persp * 0.34, 8, 16))}px ui-sans-serif, system-ui, sans-serif`;
-              if (hasPos && hasNeg) {
-                ctx.fillStyle = theme.isLight ? '#0369a1' : '#7dd3fc';
-                ctx.fillText('◆', p.sx, p.sy);
-              } else if (hasPos) {
-                ctx.fillStyle = theme.cubeShaftUp;
-                ctx.fillText('▲', p.sx, p.sy);
-              } else {
-                ctx.fillStyle = theme.cubeShaftDown;
-                ctx.fillText('▼', p.sx, p.sy);
-              }
+      // 5. 3D luminous corridor wire paths modulated by wireOpacity with off-slice dimming
+      if (wireOpacity > 0.005) {
+        let cutawayAlpha = null;
+        if (playerCell >= 0 && playerCell < total) {
+          const anchorProj = cellProj[playerCell] || proj.projectWorld(0, 0, 0);
+          const anchorCamZ = anchorProj.camZ;
+          const bfs = computeBfsDistances(walls3d, w, h, d, playerCell, 4);
+          const immOpen = new Set();
+          if (walls3d) {
+            const nb = getOpenNeighbors3D(walls3d, w, h, d, playerCell);
+            for (let i = 0; i < nb.length; i++) {
+              if (nb[i].open && nb[i].neighbor >= 0) immOpen.add(nb[i].neighbor);
             }
           }
+          const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * 2.1);
+          cutawayAlpha = (cid) => {
+            if (cid === playerCell || immOpen.has(cid)) return 1.0;
+            if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
+            const dz = cellProj[cid].camZ - anchorCamZ;
+            const frontFactor = smoothstep(0.15, 1.35, dz);
+            const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
+            const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
+            return 0.30 - (frontFactor * coneFactor) * 0.20;
+          };
         }
-        ctx.restore();
+        const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
+        const upRgb = parseHexToRgb(theme.cubeShaftUp);
+        drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, (e) => {
+          const base = cutawayAlpha ? Math.min(cutawayAlpha(e.a), cutawayAlpha(e.b)) : 1.0;
+          const focusDim = (getAxisCoord(e.a) !== sliceIdx && getAxisCoord(e.b) !== sliceIdx) ? 0.65 : 1.0;
+          return shapeWireAlpha(base, wireOpacity, playerCell >= 0) * focusDim;
+        }, outlineRgb, upRgb, wireContrast);
       }
 
-      // Subtle Goal beacon even when on another slice
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        const onSlice = getAxisCoord(goalCell) === sliceIdx;
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(16, proj.scale * proj.zoom * gp.persp * 0.8), onSlice ? 0.85 : 0.45);
-      }
-
-    } else if (mode === 'exploded') {
-      const activeZ = (viewState.autoFollowSlice && player && player.active && player.pos3d && player.pos3d.z != null)
-        ? player.pos3d.z
-        : clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
-
-      activeAlpha = (cid) => (cellProj[cid].z === activeZ ? 1.0 : 0.45);
-
-      // Sort floors bottom-to-top or by camera Z
-      const floorOrder = [];
-      for (let z = 0; z < d; z++) {
-        const cz = (z + 0.5 - d * 0.5) * proj.zSpread;
-        floorOrder.push({ z, camZ: proj.projectWorld(0, 0, cz).camZ });
-      }
-      floorOrder.sort((a, b) => a.camZ - b.camZ);
-
-      // Luminous vertical elevator shaft beams between z / z+1
-      const shaftRgb = parseHexToRgb(theme.cubeShaftUp);
-      ctx.save();
-      for (let i = 0; i < openEdges.length; i++) {
-        const e = openEdges[i];
-        if (!e.vertical) continue;
-        const pa = cellProj[e.a];
-        const pb = cellProj[e.b];
-        const isActivePair = (e.az === activeZ || e.bz === activeZ);
-        const alpha = isActivePair ? 0.72 : 0.34;
-        ctx.strokeStyle = rgbStr(shaftRgb, alpha);
-        ctx.lineWidth = isActivePair ? 2.6 : 1.5;
-        ctx.beginPath();
-        ctx.moveTo(pa.sx, pa.sy);
-        ctx.lineTo(pb.sx, pb.sy);
-        ctx.stroke();
-
-        // Glow core
-        ctx.strokeStyle = rgbStr([255, 255, 255], alpha * 0.45);
-        ctx.lineWidth = isActivePair ? 1.0 : 0.6;
-        ctx.beginPath();
-        ctx.moveTo(pa.sx, pa.sy);
-        ctx.lineTo(pb.sx, pb.sy);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      const floorRgb = parseHexToRgb(theme.cubeFloor);
-      const wallRgb = parseHexToRgb(theme.wall);
-      const frameRgb = parseHexToRgb(theme.cubeFrame);
-
-      for (let fi = 0; fi < floorOrder.length; fi++) {
-        const z = floorOrder[fi].z;
-        const isAct = z === activeZ;
-        const zFloor = (z - d * 0.5) * proj.zSpread + (proj.zSpread - 1) * 0.5;
-
-        // Unified translucent floor plate per layer (L0..L(D-1))
-        drawSlicePlaneQuad(
-          ctx, proj, 'z', z, 0, w, 0, h,
-          rgbStr(floorRgb, isAct ? 0.48 : 0.22),
-          rgbStr(isAct ? parseHexToRgb(theme.active) : frameRgb, isAct ? 0.85 : 0.38),
-          isAct ? 1.5 : 0.9,
-          0
-        );
-
-        // Seamless zero-inset cell tints for visited / Chaos / heatmap
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            const cid = coordToCell(x, y, z, w, h);
-            const zt = getZoneTint(appState, cid);
-            const hm = getHeatmapTint(appState, cid, theme.isLight);
-            const isVis = visitedSet.has(cid);
-            let fill = null;
-            if (hm) fill = rgbStr(hm, isAct ? 0.46 : 0.22);
-            if (zt) fill = rgbStr(zt.rgb, zt.dimmed ? 0.06 : zt.focused ? (isAct ? 0.72 : 0.46) : (isAct ? 0.44 : 0.22));
-            else if (isVis && isAct) fill = rgbStr([251, 146, 60], 0.22);
-            if (fill) {
-              const pad = -0.006;
-              drawSlicePlaneQuad(ctx, proj, 'z', z, x + pad, x + 1 - pad, y + pad, y + 1 - pad, fill, null, 0, 0.001);
-            }
-          }
-        }
-
-        // Floor label L0..L(D-1)
-        const lblPt = proj.projectWorld(-w * 0.5 - 0.32, -h * 0.5, zFloor);
-        ctx.save();
-        ctx.font = `700 ${isAct ? 12 : 10}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-        ctx.fillStyle = isAct ? theme.active : rgbStr(parseHexToRgb(theme.cubeText), 0.65);
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`L${z}`, lblPt.sx, lblPt.sy);
-        ctx.restore();
-
-        // Deduplicated + collinear-merged raised walls on EVERY stack (active full-clarity, non-active translucent)
-        if (walls3d) {
-          const wHeight = isAct ? 0.42 : 0.36;
-          const wFill = rgbStr(scaleRgb(wallRgb, theme.isLight ? 0.72 : 0.42), isAct ? 0.68 : 0.36);
-          const wStroke = rgbStr(wallRgb, isAct ? 0.80 : 0.54);
-          drawMergedLayerWalls(ctx, proj, walls3d, w, h, d, 'z', z, wHeight, wFill, wStroke, isAct ? 0.75 : 0.65);
-        }
-      }
-
-      if (goalCell >= 0 && goalCell < total) {
-        const gp = cellProj[goalCell];
-        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(18, proj.scale * proj.zoom * gp.persp * 0.8), 0.68);
-      }
-
-    } else {
-      // ── xray mode ──────────────────────────────────────────────────────────
-      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
-      const shaftUpRgb = parseHexToRgb(theme.cubeShaftUp);
-      drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, null, outlineRgb, shaftUpRgb);
-
-      // Compact transient generation cubes ONLY while actively generating
+      // Transient generation cubes while actively generating
       if (isGenerating) {
         const hlSet = new Set(Array.isArray(appState.highlightCells) ? appState.highlightCells : []);
         const activeCid = appState.activeCell != null ? appState.activeCell : -1;
@@ -3081,31 +3502,274 @@
           }
         }
       }
+
+      // Subtle Goal beacon even when on another slice
+      if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+        const gp = cellProj[goalCell];
+        const onSlice = getAxisCoord(goalCell) === sliceIdx;
+        if (!onSlice) {
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(12, proj.scale * proj.zoom * gp.persp * 0.56), 0.24);
+        }
+      }
+
+    } else if (mode === 'exploded') {
+      const activeZ = (viewState.autoFollowSlice && player && player.active && player.pos3d && player.pos3d.z != null)
+        ? player.pos3d.z
+        : clamp(Math.round(viewState.sliceIndex || 0), 0, d - 1);
+
+      activeAlpha = (cid) => (cellProj[cid].z === activeZ ? 1.0 : 0.45);
+
+      // Sort floors bottom-to-top or by camera Z
+      const floorOrder = [];
+      for (let z = 0; z < d; z++) {
+        const cz = (z + 0.5 - d * 0.5) * proj.zSpread;
+        floorOrder.push({ z, camZ: proj.projectWorld(0, 0, cz).camZ });
+      }
+      floorOrder.sort((a, b) => a.camZ - b.camZ);
+
+      // Luminous vertical elevator shaft beams between z / z+1
+      const shaftRgb = parseHexToRgb(theme.cubeShaftUp);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < openEdges.length; i++) {
+        const e = openEdges[i];
+        if (!e.vertical) continue;
+        const pa = cellProj[e.a];
+        const pb = cellProj[e.b];
+        const isActivePair = (e.az === activeZ || e.bz === activeZ);
+        const alpha = isActivePair ? 0.76 : 0.34;
+        ctx.strokeStyle = rgbStr(shaftRgb, alpha);
+        ctx.lineWidth = isActivePair ? 2.6 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
+        ctx.stroke();
+
+        // Glow core
+        ctx.strokeStyle = rgbStr([255, 255, 255], alpha * 0.45);
+        ctx.lineWidth = isActivePair ? 1.0 : 0.6;
+        ctx.beginPath();
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const floorRgb = parseHexToRgb(theme.cubeFloor);
+      const wallRgb = parseHexToRgb(theme.wall);
+
+      for (let fi = 0; fi < floorOrder.length; fi++) {
+        const z = floorOrder[fi].z;
+        const isAct = z === activeZ;
+        const zFloor = (z - d * 0.5) * proj.zSpread + (proj.zSpread - 1) * 0.5;
+
+        // Unified translucent floor plate per layer (L0..L(D-1))
+        drawSlicePlaneQuad(
+          ctx, proj, 'z', z, 0, w, 0, h,
+          rgbStr(floorRgb, isAct ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13)),
+          isAct ? rgbStr(activeRgb, 0.78) : rgbStr(frameRgb, 0.32),
+          isAct ? 1.4 : 0.75,
+          0
+        );
+
+        // Seamless zero-inset cell tints for visited / Chaos / heatmap
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const cid = coordToCell(x, y, z, w, h);
+            const zt = getZoneTint(appState, cid);
+            const hm = getHeatmapTint(appState, cid, theme.isLight);
+            const isVis = visitedSet.has(cid);
+            let fill = null;
+            if (hm) fill = rgbStr(hm, isAct ? 0.46 : 0.22);
+            if (zt) fill = rgbStr(zt.rgb, zt.dimmed ? 0.06 : zt.focused ? (isAct ? 0.72 : 0.46) : (isAct ? 0.44 : 0.22));
+            else if (isVis && isAct) fill = rgbStr([251, 146, 60], 0.22);
+            if (fill) {
+              const pad = -0.006;
+              drawSlicePlaneQuad(ctx, proj, 'z', z, x + pad, x + 1 - pad, y + pad, y + 1 - pad, fill, null, 0, 0.001);
+            }
+          }
+        }
+
+        // Floor label L0..L(D-1)
+        const lblPt = proj.projectWorld(-w * 0.5 - 0.35, 0, zFloor);
+        ctx.save();
+        ctx.font = `${isAct ? 700 : 600} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        ctx.fillStyle = isAct ? theme.active : rgbStr(parseHexToRgb(theme.cubeText), 0.65);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`L${z}`, lblPt.sx, lblPt.sy);
+        ctx.restore();
+
+        // Deduplicated + collinear-merged frosted-glass raised walls on EVERY stack
+        if (walls3d) {
+          const wHeight = isAct ? 0.42 : 0.36;
+          const wFill = rgbStr(wallPaneRgb, isAct ? 0.32 : 0.18);
+          const wStroke = rgbStr(wallRgb, isAct ? 0.70 : 0.46);
+          drawMergedLayerWalls(ctx, proj, walls3d, w, h, d, 'z', z, wHeight, wFill, wStroke, 0.85);
+        }
+      }
+
+      if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+        const gp = cellProj[goalCell];
+        drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * 0.56), 0.18);
+      }
+
+    } else {
+      // ── nowalls mode (combined Cutaway + X-Ray with wireOpacity slider) ───
+      const outlineRgb = parseHexToRgb(theme.cubeCorridorOutline);
+      const shaftUpRgb = parseHexToRgb(theme.cubeShaftUp);
+
+      if (playerCell >= 0 && playerCell < total) {
+        const anchorProj = cellProj[playerCell] || proj.projectWorld(0, 0, 0);
+        const anchorCamZ = anchorProj.camZ;
+        const bfs = computeBfsDistances(walls3d, w, h, d, playerCell, 4);
+        const immOpen = new Set();
+        if (walls3d) {
+          const nb = getOpenNeighbors3D(walls3d, w, h, d, playerCell);
+          for (let i = 0; i < nb.length; i++) {
+            if (nb[i].open && nb[i].neighbor >= 0) immOpen.add(nb[i].neighbor);
+          }
+        }
+        const coneRadiusPx = Math.max(48, proj.scale * proj.zoom * anchorProj.persp * 2.1);
+
+        const cutawayAlpha = (cid) => {
+          if (cid === playerCell || immOpen.has(cid)) return 1.0;
+          if (bfs.has(cid)) return clamp(1.0 - bfs.get(cid) * 0.12, 0.52, 1.0);
+          const dz = cellProj[cid].camZ - anchorCamZ;
+          const frontFactor = smoothstep(0.15, 1.35, dz);
+          const screenDist = Math.hypot(cellProj[cid].sx - anchorProj.sx, cellProj[cid].sy - anchorProj.sy);
+          const coneFactor = 1.0 - smoothstep(coneRadiusPx * 0.35, coneRadiusPx, screenDist);
+          return 0.30 - (frontFactor * coneFactor) * 0.20;
+        };
+
+        // Entities keep Cutaway focus regardless of wireOpacity
+        activeAlpha = cutawayAlpha;
+
+        if (wireOpacity > 0.005) {
+          drawLuminousWires(
+            ctx, openEdges, cellProj, depthFactor, appState, theme,
+            (e) => shapeWireAlpha(Math.min(cutawayAlpha(e.a), cutawayAlpha(e.b)), wireOpacity, true),
+            outlineRgb, shaftUpRgb, wireContrast
+          );
+        }
+
+        // Local player room cage (frosted closed wall panes, deduplicated wireframe edges)
+        if (walls3d) {
+          const { x, y, z } = cellToCoord(playerCell, w, h);
+          const mask = walls3d[playerCell];
+          const x0 = x - w * 0.5, x1 = x0 + 1;
+          const y0 = y - h * 0.5, y1 = y0 + 1;
+          const z0 = (z - d * 0.5) * proj.zSpread, z1 = z0 + 1;
+          const eps = 0.004;
+          const wallDefs = [
+            { bit: WALL3_NORTH, pts: [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], fillPts: [[x0-eps,y0,z0-eps],[x1+eps,y0,z0-eps],[x1+eps,y0,z1+eps],[x0-eps,y0,z1+eps]] },
+            { bit: WALL3_SOUTH, pts: [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y1,z0-eps],[x1+eps,y1,z0-eps],[x1+eps,y1,z1+eps],[x0-eps,y1,z1+eps]] },
+            { bit: WALL3_WEST,  pts: [[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]], fillPts: [[x0,y0-eps,z0-eps],[x0,y1+eps,z0-eps],[x0,y1+eps,z1+eps],[x0,y0-eps,z1+eps]] },
+            { bit: WALL3_EAST,  pts: [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]], fillPts: [[x1,y0-eps,z0-eps],[x1,y1+eps,z0-eps],[x1,y1+eps,z1+eps],[x1,y0-eps,z1+eps]] },
+            { bit: WALL3_UP,    pts: [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y0-eps,z1],[x1+eps,y0-eps,z1],[x1+eps,y1+eps,z1],[x0-eps,y1+eps,z1]] },
+            { bit: WALL3_DOWN,  pts: [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]], fillPts: [[x0-eps,y0-eps,z0],[x1+eps,y0-eps,z0],[x1+eps,y1+eps,z0],[x0-eps,y1+eps,z0]] },
+          ];
+          const paneItems = [];
+          const uniqueEdges = new Map();
+          const ptKey = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)},${Math.round(p[2] * 1000)}`;
+          for (let i = 0; i < wallDefs.length; i++) {
+            const wd = wallDefs[i];
+            if ((mask & wd.bit) === 0) continue;
+            const ppts = wd.fillPts.map((p) => proj.projectWorld(p[0], p[1], p[2]));
+            const camZ = (ppts[0].camZ + ppts[1].camZ + ppts[2].camZ + ppts[3].camZ) * 0.25;
+            paneItems.push({ ppts, camZ });
+            for (let j = 0; j < 4; j++) {
+              const a = wd.pts[j];
+              const b = wd.pts[(j + 1) % 4];
+              const ka = ptKey(a);
+              const kb = ptKey(b);
+              const ek = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+              if (!uniqueEdges.has(ek)) {
+                uniqueEdges.set(ek, [proj.projectWorld(a[0], a[1], a[2]), proj.projectWorld(b[0], b[1], b[2])]);
+              }
+            }
+          }
+          paneItems.sort((a, b) => a.camZ - b.camZ);
+          for (let i = 0; i < paneItems.length; i++) {
+            drawPolygon(ctx, paneItems[i].ppts, theme.cubeWallPane, null, 0);
+          }
+          if (uniqueEdges.size > 0) {
+            const paneStroke = theme.isLight ? 'rgba(100, 78, 52, 0.55)' : 'rgba(148, 163, 184, 0.55)';
+            ctx.save();
+            ctx.strokeStyle = paneStroke;
+            ctx.lineWidth = 1.1;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            uniqueEdges.forEach((seg) => {
+              ctx.moveTo(seg[0].sx, seg[0].sy);
+              ctx.lineTo(seg[1].sx, seg[1].sy);
+            });
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Subtle Goal beacon halo always visible
+        if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+          const gp = cellProj[goalCell];
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * 0.56), 0.18);
+        }
+      } else {
+        activeAlpha = () => 1.0;
+
+        if (wireOpacity > 0.005) {
+          drawLuminousWires(ctx, openEdges, cellProj, depthFactor, appState, theme, () => wireOpacity, outlineRgb, shaftUpRgb, wireContrast);
+        }
+
+        // Compact transient generation cubes ONLY while actively generating
+        if (isGenerating) {
+          const hlSet = new Set(Array.isArray(appState.highlightCells) ? appState.highlightCells : []);
+          const activeCid = appState.activeCell != null ? appState.activeCell : -1;
+          const sortedCells = cellProj.slice().sort((a, b) => a.camZ - b.camZ);
+
+          for (let i = 0; i < sortedCells.length; i++) {
+            const p = sortedCells[i];
+            const cid = p.cid;
+            const df = depthFactor(p.camZ);
+            const wx = p.x + 0.5 - w * 0.5;
+            const wy = p.y + 0.5 - h * 0.5;
+            const wz = (p.z + 0.5 - d * 0.5) * proj.zSpread;
+            const st = cellStates ? cellStates[cid] : 0;
+
+            if (cid === activeCid) {
+              const isErase = appState.lastStepKind && /erase|backtrack|loop/i.test(appState.lastStepKind);
+              const col = parseHexToRgb(isErase ? theme.erase : theme.active);
+              drawShadedCube(ctx, proj, wx, wy, wz, 0.26, 0.26, 0.26, col, 0.92, rgbStr([255,255,255], 0.8), 1.0);
+            } else if (hlSet.has(cid)) {
+              const col = parseHexToRgb(appState.lastStepKind && /erase|loop/i.test(appState.lastStepKind) ? theme.erase : theme.active);
+              drawShadedCube(ctx, proj, wx, wy, wz, 0.20, 0.20, 0.20, col, 0.72, null, 0.7);
+            } else if (st >= 2 && st <= 5) {
+              const sc = theme.stateColors[st] || theme.active;
+              drawShadedCube(ctx, proj, wx, wy, wz, 0.14, 0.14, 0.14, parseHexToRgb(sc), 0.38 + df * 0.32, null, 0.5);
+            }
+          }
+        } else if (playerActive && !goalHidden && goalCell >= 0 && goalCell < total) {
+          const gp = cellProj[goalCell];
+          drawBeaconHalo(ctx, gp, [251, 191, 36], Math.max(14, proj.scale * proj.zoom * gp.persp * 0.56), 0.18);
+        }
+      }
     }
 
     // ── BFS 3D Solution Spline (when showSolution is true) ──────────────────
     const optimal = cube3d.optimalCells;
-    if (appState.showSolution && Array.isArray(optimal) && optimal.length >= 2) {
-      const baseLw = Math.max(2.2, proj.scale * proj.zoom * 0.12);
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i < optimal.length; i++) {
-        const cid = optimal[i];
-        if (cid < 0 || cid >= total) continue;
-        const p = cellProj[cid];
-        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
-        else ctx.lineTo(p.sx, p.sy);
-      }
-      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.28)' : 'rgba(16, 185, 129, 0.30)';
-      ctx.lineWidth = baseLw * 2.4;
-      ctx.stroke();
-      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.94)' : 'rgba(52, 211, 153, 0.92)';
-      ctx.lineWidth = baseLw;
-      ctx.stroke();
-      ctx.restore();
+    const solutionPreview = Boolean(appState.showSolution && Array.isArray(optimal) && optimal.length >= 2);
+    if (solutionPreview) {
+      const baseLw = clamp(proj.scale * proj.zoom * 0.065, 2.0, 4.0);
+      drawSolutionSpline3D(ctx, () => {
+        let started = false;
+        for (let i = 0; i < optimal.length; i++) {
+          const cid = optimal[i];
+          if (cid < 0 || cid >= total) continue;
+          const p = cellProj[cid];
+          if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+          else ctx.lineTo(p.sx, p.sy);
+        }
+      }, baseLw, theme.isLight);
     }
 
     // ── Orange 3D Breadcrumb Trail ──────────────────────────────────────────
@@ -3120,7 +3784,7 @@
         const prev = visitedOrder[i - 1];
         const cur = visitedOrder[i];
         if (prev < 0 || prev >= total || cur < 0 || cur >= total) continue;
-        if (mode === 'slice' && Math.max(activeAlpha(prev), activeAlpha(cur)) < 0.5) continue;
+        if (mode === 'walls' && wireOpacity <= 0.02 && Math.max(activeAlpha(prev), activeAlpha(cur)) < 0.5) continue;
         if (!areNeighbors3D(prev, cur, w, h)) continue;
         const pa = cellProj[prev];
         const pb = cellProj[cur];
@@ -3193,11 +3857,20 @@
     // ── Entities (depth-sorted ascending camZ) ──────────────────────────────
     const entities = [];
 
-    if (startCell >= 0 && startCell < total) {
+    const showStartEntity = startCell >= 0 && startCell < total && (playerActive
+      ? (((player.moves || 0) > 0 || solutionPreview) && startCell !== playerCell)
+      : solutionPreview);
+    const showGoalEntity = goalCell >= 0 && goalCell < total && (playerActive ? !goalHidden : solutionPreview);
+    if (showStartEntity) {
       entities.push({ kind: 'start', cid: startCell, camZ: cellProj[startCell].camZ - 0.01 });
     }
-    if (goalCell >= 0 && goalCell < total) {
+    if (showGoalEntity) {
       entities.push({ kind: 'goal', cid: goalCell, camZ: cellProj[goalCell].camZ });
+    }
+    if (gCtx.sealedSet && gCtx.sealedSet.size > 0) {
+      gCtx.sealedSet.forEach((cid) => {
+        if (cid >= 0 && cid < total) entities.push({ kind: 'sealed', cid, camZ: cellProj[cid].camZ - 0.025 });
+      });
     }
     if (gCtx.chalkSet && gCtx.chalkSet.size > 0) {
       gCtx.chalkSet.forEach((cid) => {
@@ -3249,16 +3922,28 @@
       const wz = (p.z + 0.5 - d * 0.5) * proj.zSpread;
 
       if (ent.kind === 'start') {
-        const a = Math.max(0.25, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
-        drawWireframeCube(ctx, proj, wx, wy, wz, 0.28, 0.28, 0.28, rgbStr([16, 185, 129], a * 0.9), 1.6);
+        const a = Math.max(playerActive ? 0.25 : 0.88, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1) * (playerActive ? 0.82 : 0.96);
+        drawStartBeacon3D(ctx, proj, wx, wy, wz, 1.0, theme, a);
       } else if (ent.kind === 'goal') {
-        const a = Math.max(0.45, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
+        const a = Math.max(playerActive ? 0.45 : 0.9, baseAlpha) * (gCtx.fogEnabled ? gCtx.fogCellFactor(ent.cid) : 1);
         const gr = 0.26 + pulse * 0.03;
-        if (gCtx.goalLocked) {
+        if (playerActive && gCtx.goalLocked) {
           drawLockedOctahedron(ctx, proj, wx, wy, wz, gr, a, theme.isLight);
         } else {
-          drawOctahedron(ctx, proj, wx, wy, wz, gr, [251, 191, 36], a, rgbStr([255, 251, 235], a));
+          const pScaleG = proj.scale * proj.zoom * p.persp;
+          drawBeaconHalo(ctx, p, [251, 191, 36], Math.max(12, pScaleG * 0.62), a * 0.36);
+          drawEquatorialRing3D(
+            ctx, proj, wx, wy, wz, 0.33,
+            null,
+            theme.isLight ? rgbStr([146, 64, 14], a * 0.42) : rgbStr([254, 243, 199], a * 0.50),
+            1.15
+          );
+          const gStroke = theme.isLight ? rgbStr([146, 64, 14], a * 0.85) : rgbStr([255, 251, 235], a * 0.90);
+          drawOctahedron(ctx, proj, wx, wy, wz, gr, [251, 191, 36], a, gStroke);
         }
+      } else if (ent.kind === 'sealed') {
+        if (gCtx.fogEnabled && gCtx.fogState(ent.cid) === 0) continue;
+        drawSealedMark(ctx, p.sx, p.sy, clamp(proj.scale * proj.zoom * p.persp * 0.24, 5, 13), Math.max(0.35, baseAlpha) * 0.82, theme.isLight);
       } else if (ent.kind === 'chalk') {
         if (gCtx.fogEnabled && gCtx.fogState(ent.cid) === 0) continue;
         drawChalkRing3D(ctx, p, clamp(proj.scale * proj.zoom * p.persp * 0.26, 6, 16), theme.isLight);
@@ -3271,7 +3956,7 @@
         drawGhostOrb(ctx, p.sx, p.sy, clamp(proj.scale * proj.zoom * p.persp * 0.24, 6, 14), pulse, theme.isLight);
       } else if (ent.kind === 'potion') {
         if (gCtx.fogEnabled && fogFactor <= 0.01) continue;
-        const a = (mode === 'slice' ? baseAlpha : Math.max(0.2, baseAlpha)) * fogFactor;
+        const a = (mode === 'walls' ? baseAlpha : Math.max(0.2, baseAlpha)) * fogFactor;
         if (a > 0.05) {
           const pt = drawShadedCube(ctx, proj, wx, wy, wz, 0.17, 0.17, 0.17, [16, 185, 129], a, rgbStr([209, 250, 229], a * 0.8), 0.9);
           if (pt) {
@@ -3286,9 +3971,17 @@
         }
       } else if (ent.kind === 'enemy') {
         if (gCtx.fogEnabled && fogFactor <= 0.01) continue;
-        const a = (mode === 'slice' ? baseAlpha : Math.max(0.22, baseAlpha)) * fogFactor;
+        const a = (mode === 'walls' ? baseAlpha : Math.max(0.22, baseAlpha)) * fogFactor;
         if (a > 0.05) {
           const eKind = getEnemyKind(ent.enemy);
+          if (eKind === 'guardian') {
+            const gr = clamp(proj.scale * proj.zoom * p.persp * 0.34, 9, 22);
+            drawGuardianCrest3D(ctx, p, gr, pulse, Boolean(ent.enemy && ent.enemy.chargeTelegraph), a, theme);
+            if (ent.enemy && ent.enemy.maxHp > 0 && ent.enemy.hp < ent.enemy.maxHp) {
+              const bw = clamp(proj.scale * proj.zoom * p.persp * 0.66, 24, 46);
+              drawHpBar(ctx, p.sx, p.sy - gr - 9, bw, 4.5, ent.enemy.hp, ent.enemy.maxHp, theme);
+            }
+          } else {
           let col = [239, 68, 68]; // Scout #ef4444
           let r = 0.21;
           let stroke = rgbStr([254, 202, 202], a * 0.8);
@@ -3309,6 +4002,7 @@
           if (pt && ent.enemy && ent.enemy.maxHp > 0 && ent.enemy.hp < ent.enemy.maxHp) {
             const bw = clamp(proj.scale * proj.zoom * p.persp * 0.52, 18, 36);
             drawHpBar(ctx, pt.sx, pt.sy - bw * 0.65, bw, 4, ent.enemy.hp, ent.enemy.maxHp, theme);
+          }
           }
         }
       } else if (ent.kind === 'player') {
@@ -3335,6 +4029,7 @@
           pCol = [52, 211, 153];
         }
 
+        drawBeaconHalo(ctx, p, pCol, Math.max(14, proj.scale * proj.zoom * p.persp * 0.56), 0.52);
         const pt = drawShadedCube(ctx, proj, wx + bx, wy + by, wz + bz, 0.24, 0.24, 0.24, pCol, 1.0, 'rgba(255,255,255,0.9)', 1.25);
         if (pt && player.rpgEnabled) {
           const bw = clamp(proj.scale * proj.zoom * p.persp * 0.62, 24, 44);
@@ -3355,7 +4050,9 @@
     }
 
     // Base compass triad
-    drawCompassTriad(ctx, proj, theme);
+    if (!appState.screensaverActive) {
+      drawCompassTriad(ctx, proj, theme);
+    }
   }
 
   // ── Exact 2D Polygonal Cross-Section Slice Renderer ───────────────────────
@@ -3403,11 +4100,13 @@
 
     const cache = buildPolyPrismCache(appState);
     const openMask = cache.planarEdgeOpenByLayer[sliceIdx];
+    const playerActive = Boolean(player && player.active);
+    const goalHidden = Boolean(player && player.goalHidden);
     const startCell = (player && player.startCell != null) ? player.startCell
       : (cube3d.startCell != null ? cube3d.startCell : 0);
     const goalCell = (player && player.goalCell != null) ? player.goalCell
       : (cube3d.goalCell != null ? cube3d.goalCell : total - 1);
-    const playerCell = (player && player.active && player.posCell != null && player.posCell >= 0)
+    const playerCell = (playerActive && player.posCell != null && player.posCell >= 0)
       ? player.posCell : -1;
 
     const toScreen = (x, y) => ({ x: ox + x * scale, y: oy + y * scale });
@@ -3479,10 +4178,11 @@
 
     // 2. BFS solution segment on this slice
     const optimal = cube3d.optimalCells;
-    if (appState.showSolution && Array.isArray(optimal) && optimal.length >= 2) {
+    const solutionPreview = Boolean(appState.showSolution && Array.isArray(optimal) && optimal.length >= 2);
+    if (solutionPreview) {
       ctx.save();
-      ctx.strokeStyle = theme.isLight ? 'rgba(5, 150, 105, 0.88)' : 'rgba(52, 211, 153, 0.88)';
-      ctx.lineWidth = Math.max(2, scale * 0.14);
+      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.88)' : 'rgba(52, 211, 153, 0.88)';
+      ctx.lineWidth = clamp(scale * 0.13, 2.0, 4.5);
       ctx.lineCap = 'round';
       ctx.beginPath();
       for (let i = 1; i < optimal.length; i++) {
@@ -3615,31 +4315,34 @@
       if (np) drawEchoRing(ctx, np.x, np.y, markerR * 1.0, pulse, theme.isLight, false);
     }
 
-    const startPt = cellCenterOnSlice(startCell);
-    if (startPt && (!gCtx.fogEnabled || gCtx.fogState(startCell) > 0)) {
-      const s = markerR * 1.1;
-      ctx.save();
-      ctx.globalAlpha = gCtx.fogEnabled ? gCtx.fogCellFactor(startCell) : 1;
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(startPt.x - s, startPt.y - s, s * 2, s * 2);
-      ctx.restore();
+    if (gCtx.sealedSet && gCtx.sealedSet.size > 0) {
+      gCtx.sealedSet.forEach((cid) => {
+        if (gCtx.fogEnabled && gCtx.fogState(cid) === 0) return;
+        const pt = cellCenterOnSlice(cid);
+        if (pt) drawSealedMark(ctx, pt.x, pt.y, Math.max(4, markerR * 0.95), 0.78, theme.isLight);
+      });
     }
 
-    const goalPt = cellCenterOnSlice(goalCell);
+    const showStartSlice = playerActive
+      ? (((player.moves || 0) > 0 || solutionPreview) && startCell !== playerCell)
+      : solutionPreview;
+    const showGoalSlice = playerActive ? !goalHidden : solutionPreview;
+    const startPt = showStartSlice ? cellCenterOnSlice(startCell) : null;
+    if (startPt && (!gCtx.fogEnabled || gCtx.fogState(startCell) > 0)) {
+      drawStartMarker2D(ctx, startPt.x, startPt.y, markerR * 1.0, theme.isLight, (gCtx.fogEnabled ? gCtx.fogCellFactor(startCell) : 1) * (playerActive ? 0.82 : 0.96));
+    }
+
+    const goalPt = showGoalSlice ? cellCenterOnSlice(goalCell) : null;
     if (goalPt && (!gCtx.fogEnabled || gCtx.fogState(goalCell) > 0)) {
-      ctx.save();
-      ctx.globalAlpha = gCtx.fogEnabled ? Math.max(0.45, gCtx.fogCellFactor(goalCell)) : 1;
-      drawGoalDiamond2D(ctx, goalPt.x, goalPt.y, markerR * 1.1, gCtx.goalLocked, theme.isLight);
-      ctx.restore();
-    } else if (goalCell >= 0 && goalCell < total) {
+      drawGoalDiamond2D(ctx, goalPt.x, goalPt.y, markerR * 1.1, playerActive && gCtx.goalLocked, theme.isLight, gCtx.fogEnabled ? Math.max(0.45, gCtx.fogCellFactor(goalCell)) : 1);
+    } else if (showGoalSlice && goalCell >= 0 && goalCell < total) {
       const gz = Math.floor(goalCell / layerCells);
       ctx.save();
       ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillStyle = gCtx.goalLocked ? 'rgba(148, 163, 184, 0.85)' : 'rgba(251, 191, 36, 0.72)';
+      ctx.fillStyle = (playerActive && gCtx.goalLocked) ? 'rgba(148, 163, 184, 0.85)' : (theme.isLight ? '#92400e' : 'rgba(251, 191, 36, 0.82)');
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
-      ctx.fillText(`Goal ${gz > sliceIdx ? '▲' : '▼'} Z${gz}`, ox + drawW, Math.max(4, oy - headerH));
+      ctx.fillText(`◆ Goal ${gz > sliceIdx ? '▲' : '▼'} Z${gz}`, ox + drawW, Math.max(4, oy - headerH));
       ctx.restore();
     }
 
@@ -3678,6 +4381,10 @@
       const pt = cellCenterOnSlice(cid);
       if (!pt) return;
       const kind = getEnemyKind(enemy);
+      if (kind === 'guardian') {
+        drawGuardianCrest3D(ctx, { sx: pt.x, sy: pt.y }, Math.max(6, markerR * 1.35), pulse, Boolean(enemy && enemy.chargeTelegraph), f, theme);
+        return;
+      }
       const r = Math.max(4, markerR * (kind === 'brute' ? 1.05 : 0.85));
       ctx.save();
       ctx.globalAlpha = f;
@@ -3768,11 +4475,13 @@
       return coordToCell(x, y, z, w, h);
     };
 
+    const playerActive = Boolean(player && player.active);
+    const goalHidden = Boolean(player && player.goalHidden);
     const startCell = (player && player.startCell != null) ? player.startCell
       : (cube3d.startCell != null ? cube3d.startCell : 0);
     const goalCell = (player && player.goalCell != null) ? player.goalCell
       : (cube3d.goalCell != null ? cube3d.goalCell : total - 1);
-    const playerCell = (player && player.active && player.posCell != null && player.posCell >= 0)
+    const playerCell = (playerActive && player.posCell != null && player.posCell >= 0)
       ? player.posCell : -1;
 
     const floorRgb = parseHexToRgb(theme.cubeFloor);
@@ -3847,10 +4556,11 @@
 
     // 2. BFS solution segment on this slice
     const optimal = cube3d.optimalCells;
-    if (appState.showSolution && Array.isArray(optimal) && optimal.length >= 2) {
+    const solutionPreview = Boolean(appState.showSolution && Array.isArray(optimal) && optimal.length >= 2);
+    if (solutionPreview) {
       ctx.save();
-      ctx.strokeStyle = theme.isLight ? 'rgba(5, 150, 105, 0.88)' : 'rgba(52, 211, 153, 0.88)';
-      ctx.lineWidth = Math.max(2, cellSize * 0.14);
+      ctx.strokeStyle = theme.isLight ? 'rgba(4, 120, 87, 0.88)' : 'rgba(52, 211, 153, 0.88)';
+      ctx.lineWidth = clamp(cellSize * 0.14, 2.0, 4.5);
       ctx.lineCap = 'round';
       ctx.beginPath();
       for (let i = 1; i < optimal.length; i++) {
@@ -3993,33 +4703,36 @@
       if (np) drawEchoRing(ctx, np.x, np.y, cellSize * 0.30, pulse, theme.isLight, false);
     }
 
-    const startPt = cellToSliceCenter(startCell);
-    if (startPt && (!gCtx.fogEnabled || gCtx.fogState(startCell) > 0)) {
-      const s = cellSize * 0.34;
-      ctx.save();
-      ctx.globalAlpha = gCtx.fogEnabled ? gCtx.fogCellFactor(startCell) : 1;
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(startPt.x - s, startPt.y - s, s * 2, s * 2);
-      ctx.restore();
+    if (gCtx.sealedSet && gCtx.sealedSet.size > 0) {
+      gCtx.sealedSet.forEach((cid) => {
+        if (gCtx.fogEnabled && gCtx.fogState(cid) === 0) return;
+        const pt = cellToSliceCenter(cid);
+        if (pt) drawSealedMark(ctx, pt.x, pt.y, Math.max(4, cellSize * 0.30), 0.78, theme.isLight);
+      });
     }
 
-    const goalPt = cellToSliceCenter(goalCell);
+    const showStartSlice = playerActive
+      ? (((player.moves || 0) > 0 || solutionPreview) && startCell !== playerCell)
+      : solutionPreview;
+    const showGoalSlice = playerActive ? !goalHidden : solutionPreview;
+    const startPt = showStartSlice ? cellToSliceCenter(startCell) : null;
+    if (startPt && (!gCtx.fogEnabled || gCtx.fogState(startCell) > 0)) {
+      drawStartMarker2D(ctx, startPt.x, startPt.y, cellSize * 0.30, theme.isLight, (gCtx.fogEnabled ? gCtx.fogCellFactor(startCell) : 1) * (playerActive ? 0.82 : 0.96));
+    }
+
+    const goalPt = showGoalSlice ? cellToSliceCenter(goalCell) : null;
     if (goalPt && (!gCtx.fogEnabled || gCtx.fogState(goalCell) > 0)) {
-      ctx.save();
-      ctx.globalAlpha = gCtx.fogEnabled ? Math.max(0.45, gCtx.fogCellFactor(goalCell)) : 1;
-      drawGoalDiamond2D(ctx, goalPt.x, goalPt.y, cellSize * 0.34, gCtx.goalLocked, theme.isLight);
-      ctx.restore();
-    } else if (goalCell >= 0 && goalCell < total) {
+      drawGoalDiamond2D(ctx, goalPt.x, goalPt.y, cellSize * 0.34, playerActive && gCtx.goalLocked, theme.isLight, gCtx.fogEnabled ? Math.max(0.45, gCtx.fogCellFactor(goalCell)) : 1);
+    } else if (showGoalSlice && goalCell >= 0 && goalCell < total) {
       // Faint arrow indicating Goal is on another slice
       const gc = cellToCoord(goalCell, w, h);
       const gAxis = axis === 'z' ? gc.z : axis === 'y' ? gc.y : gc.x;
       ctx.save();
       ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillStyle = gCtx.goalLocked ? 'rgba(148, 163, 184, 0.85)' : 'rgba(251, 191, 36, 0.72)';
+      ctx.fillStyle = (playerActive && gCtx.goalLocked) ? 'rgba(148, 163, 184, 0.85)' : (theme.isLight ? '#92400e' : 'rgba(251, 191, 36, 0.82)');
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
-      ctx.fillText(`Goal ${gAxis > sliceIdx ? '▲' : '▼'} ${axis.toUpperCase()}${gAxis}`, ox + gridW, Math.max(4, oy - headerH));
+      ctx.fillText(`◆ Goal ${gAxis > sliceIdx ? '▲' : '▼'} ${axis.toUpperCase()}${gAxis}`, ox + gridW, Math.max(4, oy - headerH));
       ctx.restore();
     }
 
@@ -4058,6 +4771,10 @@
       const pt = cellToSliceCenter(cid);
       if (!pt) return;
       const kind = getEnemyKind(enemy);
+      if (kind === 'guardian') {
+        drawGuardianCrest3D(ctx, { sx: pt.x, sy: pt.y }, Math.max(6, cellSize * 0.38), pulse, Boolean(enemy && enemy.chargeTelegraph), f, theme);
+        return;
+      }
       const r = Math.max(4, cellSize * (kind === 'brute' ? 0.30 : 0.24));
       ctx.save();
       ctx.globalAlpha = f;
@@ -4228,6 +4945,9 @@
     };
 
     const onPointerLeave = () => {
+      if (!viewState.dragState) {
+        canvas.style.cursor = '';
+      }
       if (viewState.hoverTargetCell !== -1) {
         viewState.hoverTargetCell = -1;
         if (typeof onRequestRender === 'function') onRequestRender();
@@ -4283,6 +5003,9 @@
     createViewState,
     cancelTransition,
     setViewMode,
+    setExplodeSpacing,
+    setWireOpacity,
+    setWireContrast,
     setCameraPreset,
     resolveCameraPlanarDirection,
     getPlanarButtonOrder,

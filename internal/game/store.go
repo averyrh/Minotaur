@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"minotaur/internal/fifomap"
 	"minotaur/internal/maze"
 )
 
@@ -14,10 +15,8 @@ const defaultMaxSessions = 64
 // Store holds active maze sessions in memory with bounded FIFO eviction
 // so repeated maze generation never leaks unbounded memory.
 type Store struct {
-	mu       sync.RWMutex
-	maxSize  int
-	order    []string
-	sessions map[string]*Session
+	mu       sync.Mutex
+	sessions *fifomap.Map[string, *Session]
 }
 
 // NewStore creates a bounded thread-safe session Store.
@@ -25,10 +24,13 @@ func NewStore(maxSize int) *Store {
 	if maxSize <= 0 {
 		maxSize = defaultMaxSessions
 	}
+	sessions, err := fifomap.New[string, *Session](maxSize)
+	if err != nil {
+		// Unreachable because maxSize is guaranteed > 0 above.
+		panic(err)
+	}
 	return &Store{
-		maxSize:  maxSize,
-		order:    make([]string, 0, maxSize),
-		sessions: make(map[string]*Session, maxSize),
+		sessions: sessions,
 	}
 }
 
@@ -50,7 +52,7 @@ func (s *Store) Create(res *maze.GenerationResult) (*Session, error) {
 	defer s.mu.Unlock()
 
 	for attempts := 0; attempts < 5; attempts++ {
-		if _, exists := s.sessions[id]; !exists {
+		if _, exists := s.sessions.Get(id); !exists {
 			break
 		}
 		id, err = generateID()
@@ -58,29 +60,18 @@ func (s *Store) Create(res *maze.GenerationResult) (*Session, error) {
 			return nil, err
 		}
 	}
-	if _, exists := s.sessions[id]; exists {
+	if _, exists := s.sessions.Get(id); exists {
 		return nil, errors.New("failed to generate unique session ID")
 	}
 	sess.ID = id
 
-	for len(s.order) >= s.maxSize {
-		oldest := s.order[0]
-		copy(s.order, s.order[1:])
-		s.order[len(s.order)-1] = ""
-		s.order = s.order[:len(s.order)-1]
-		delete(s.sessions, oldest)
-	}
-	s.order = append(s.order, id)
-	s.sessions[id] = sess
+	s.sessions.Set(id, sess)
 	return sess, nil
 }
 
 // Get returns the Session matching id, if present.
 func (s *Store) Get(id string) (*Session, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	sess, ok := s.sessions[id]
-	return sess, ok
+	return s.sessions.Get(id)
 }
 
 func generateID() (string, error) {

@@ -17,6 +17,23 @@ func TestDefaultDataDir(t *testing.T) {
 	}
 }
 
+func TestOptionsApplyDefaults(t *testing.T) {
+	var empty Options
+	if err := empty.applyDefaults(); err == nil {
+		t.Fatalf("expected error for nil Handler")
+	}
+	opts := Options{Handler: http.NotFoundHandler()}
+	if err := opts.applyDefaults(); err != nil {
+		t.Fatalf("applyDefaults: %v", err)
+	}
+	if opts.Title != defaultTitle || opts.Width != defaultWidth || opts.Height != defaultHeight {
+		t.Fatalf("unexpected defaults: %+v", opts)
+	}
+	if opts.MinWidth != defaultMinWidth || opts.MinHeight != defaultMinHeight || opts.PreferredAddr != defaultPreferredAddr {
+		t.Fatalf("unexpected size/addr defaults: %+v", opts)
+	}
+}
+
 func TestStartServerAndFallbackPort(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ping" {
@@ -34,19 +51,19 @@ func TestStartServerAndFallbackPort(t *testing.T) {
 	}
 	defer busy.Close()
 
-	srv, url, err := startServer(busy.Addr().String(), handler)
+	srv, err := startServer(busy.Addr().String(), handler)
 	if err != nil {
 		t.Fatalf("startServer fallback: %v", err)
 	}
 	defer shutdownServer(srv)
 
-	if url == "http://"+busy.Addr().String() {
-		t.Fatalf("expected fallback to a different ephemeral port, got %s", url)
+	if srv.URL() == "http://"+busy.Addr().String() {
+		t.Fatalf("expected fallback to a different ephemeral port, got %s", srv.URL())
 	}
 
-	resp, err := http.Get(url + "/api/ping")
+	resp, err := http.Get(srv.URL() + "/api/ping")
 	if err != nil {
-		t.Fatalf("GET %s/api/ping: %v", url, err)
+		t.Fatalf("GET %s/api/ping: %v", srv.URL(), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

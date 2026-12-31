@@ -1,6 +1,10 @@
 //go:build windows
 
-package desktop
+// Code vendored from Personal Code Library (pcl).
+// Entry: windows/webview2@1.0.0 (869db3f6)
+// Policy: editable-local-copy (check updates with `pcl diff` / `pcl sync`)
+
+package webview2
 
 import (
 	"runtime"
@@ -15,14 +19,6 @@ type winGUID struct {
 	Data2 uint16
 	Data3 uint16
 	Data4 [8]byte
-}
-
-// winRect matches Win32 RECT (16 bytes).
-type winRect struct {
-	Left   int32
-	Top    int32
-	Right  int32
-	Bottom int32
 }
 
 const (
@@ -56,6 +52,78 @@ var (
 		0x57213F19, 0x00E6, 0x49FA,
 		[8]byte{0x8E, 0x07, 0x89, 0x8E, 0xA0, 0x1E, 0xCB, 0xD2},
 	}
+	iidAcceleratorKeyPressed = winGUID{
+		0xB29C7E28, 0xFA79, 0x41A8,
+		[8]byte{0x8E, 0x44, 0x65, 0x81, 0x1C, 0x76, 0xDC, 0xB2},
+	}
+	clsidTaskbarList = winGUID{
+		0x56FDF344, 0xFD6D, 0x11D0,
+		[8]byte{0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90},
+	}
+	iidTaskbarList2 = winGUID{
+		0x602D4995, 0xB13A, 0x429B,
+		[8]byte{0xA6, 0x6E, 0x19, 0x35, 0xE4, 0x4F, 0x43, 0x17},
+	}
+)
+
+// ICoreWebView2Environment vtable slots (after IUnknown 0..2).
+const envSlotCreateController = 3
+
+// ICoreWebView2Controller vtable slots (after IUnknown 0..2).
+const (
+	ctrlSlotPutIsVisible             = 4
+	ctrlSlotPutBounds                = 6
+	ctrlSlotMoveFocus                = 12
+	ctrlSlotAddAcceleratorKeyPressed = 19
+	ctrlSlotNotifyParentPosChange    = 23
+	ctrlSlotClose                    = 24
+	ctrlSlotGetCoreWebView2          = 25
+)
+
+// ICoreWebView2AcceleratorKeyPressedEventArgs vtable slots.
+const (
+	accelArgsSlotGetKeyEventKind   = 3
+	accelArgsSlotGetVirtualKey     = 4
+	accelArgsSlotGetKeyEventLParam = 5
+	accelArgsSlotPutHandled        = 8
+)
+
+// ITaskbarList / ITaskbarList2 constants & vtable slots.
+const (
+	clsctxInprocServer                   = 0x1
+	taskbarListSlotHrInit                = 3
+	taskbarList2SlotMarkFullscreenWindow = 8
+)
+
+// ICoreWebView2Controller2 vtable slots.
+const ctrl2SlotPutDefaultBackgroundColor = 27
+
+// ICoreWebView2 vtable slots.
+const (
+	wvSlotGetSettings            = 3
+	wvSlotNavigate               = 5
+	wvSlotAddNavigationCompleted = 15
+	wvSlotAddScriptOnDocCreated  = 27
+	wvSlotPostWebMessageAsString = 33
+	wvSlotAddWebMessageReceived  = 34
+)
+
+// ICoreWebView2Settings vtable slots.
+const (
+	settingsSlotPutIsWebMessageEnabled          = 6
+	settingsSlotPutIsStatusBarEnabled           = 10
+	settingsSlotPutAreDevToolsEnabled           = 12
+	settingsSlotPutAreDefaultContextMenusEnable = 14
+	settingsSlotPutIsZoomControlEnabled         = 18
+)
+
+// ICoreWebView2WebMessageReceivedEventArgs vtable slots.
+const webMsgArgsSlotTryGetString = 5
+
+// ICoreWebView2NavigationCompletedEventArgs vtable slots.
+const (
+	navArgsSlotGetIsSuccess      = 3
+	navArgsSlotGetWebErrorStatus = 4
 )
 
 // nativePtr converts a native COM pointer passed as uintptr from a Win32/COM
@@ -64,7 +132,6 @@ func nativePtr(p uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
 }
 
-// comVtbl returns the vtable slot function pointer at idx for a COM interface ptr.
 func comVtbl(obj uintptr, idx uintptr) uintptr {
 	vtbl := *(*uintptr)(nativePtr(obj))
 	return *(*uintptr)(nativePtr(vtbl + idx*unsafe.Sizeof(uintptr(0))))
@@ -95,52 +162,6 @@ func comQueryInterface(obj uintptr, iid *winGUID) (uintptr, uintptr) {
 	return out, hr
 }
 
-// ICoreWebView2Environment vtable slots (after IUnknown 0..2).
-const envSlotCreateController = 3
-
-// ICoreWebView2Controller vtable slots (after IUnknown 0..2).
-const (
-	ctrlSlotPutIsVisible          = 4
-	ctrlSlotPutBounds             = 6
-	ctrlSlotMoveFocus             = 12
-	ctrlSlotNotifyParentPosChange = 23
-	ctrlSlotClose                 = 24
-	ctrlSlotGetCoreWebView2       = 25
-)
-
-// ICoreWebView2Controller2 vtable slots (extends ICoreWebView2Controller 0..25).
-const ctrl2SlotPutDefaultBackgroundColor = 27
-
-// ICoreWebView2 vtable slots (after IUnknown 0..2).
-const (
-	wvSlotGetSettings            = 3
-	wvSlotNavigate               = 5
-	wvSlotAddNavigationCompleted = 15
-	wvSlotAddScriptOnDocCreated  = 27
-	wvSlotPostWebMessageAsString = 33
-	wvSlotAddWebMessageReceived  = 34
-)
-
-// ICoreWebView2Settings vtable slots (after IUnknown 0..2).
-const (
-	settingsSlotPutIsWebMessageEnabled          = 6
-	settingsSlotPutIsStatusBarEnabled           = 10
-	settingsSlotPutAreDevToolsEnabled           = 12
-	settingsSlotPutAreDefaultContextMenusEnable = 14
-	settingsSlotPutIsZoomControlEnabled         = 18
-)
-
-// ICoreWebView2WebMessageReceivedEventArgs vtable slots (after IUnknown 0..2).
-const (
-	webMsgArgsSlotTryGetString = 5
-)
-
-// ICoreWebView2NavigationCompletedEventArgs vtable slots (after IUnknown 0..2).
-const (
-	navArgsSlotGetIsSuccess      = 3
-	navArgsSlotGetWebErrorStatus = 4
-)
-
 func envCreateController(env, hwnd, handler uintptr) uintptr {
 	hr, _, _ := syscall.SyscallN(comVtbl(env, envSlotCreateController), env, hwnd, handler)
 	return hr
@@ -155,21 +176,18 @@ func ctrlPutIsVisible(ctrl uintptr, visible bool) uintptr {
 	return hr
 }
 
-func ctrlPutBounds(ctrl uintptr, rect winRect) uintptr {
+func ctrlPutBounds(ctrl uintptr, rect Rect) uintptr {
 	fn := comVtbl(ctrl, ctrlSlotPutBounds)
 	switch runtime.GOARCH {
 	case "amd64":
-		// Microsoft x64 ABI passes 16-byte structs (>8 bytes) by pointer.
 		hr, _, _ := syscall.SyscallN(fn, ctrl, uintptr(unsafe.Pointer(&rect)))
 		return hr
 	case "arm64":
-		// AAPCS64 passes 16-byte HFA/struct in two 64-bit registers.
 		lo := uintptr(uint32(rect.Left)) | (uintptr(uint32(rect.Top)) << 32)
 		hi := uintptr(uint32(rect.Right)) | (uintptr(uint32(rect.Bottom)) << 32)
 		hr, _, _ := syscall.SyscallN(fn, ctrl, lo, hi)
 		return hr
 	default:
-		// 386 cdecl/stdcall pushes struct fields on the stack.
 		hr, _, _ := syscall.SyscallN(fn, ctrl, uintptr(rect.Left), uintptr(rect.Top), uintptr(rect.Right), uintptr(rect.Bottom))
 		return hr
 	}
@@ -178,6 +196,68 @@ func ctrlPutBounds(ctrl uintptr, rect winRect) uintptr {
 func ctrlMoveFocus(ctrl uintptr, reason uintptr) uintptr {
 	hr, _, _ := syscall.SyscallN(comVtbl(ctrl, ctrlSlotMoveFocus), ctrl, reason)
 	return hr
+}
+
+func ctrlAddAcceleratorKeyPressed(ctrl, handler uintptr) (int64, uintptr) {
+	var token int64
+	hr, _, _ := syscall.SyscallN(comVtbl(ctrl, ctrlSlotAddAcceleratorKeyPressed), ctrl, handler, uintptr(unsafe.Pointer(&token)))
+	return token, hr
+}
+
+func accelArgsGetKeyEventKind(args uintptr) (uint32, uintptr) {
+	var kind uint32
+	hr, _, _ := syscall.SyscallN(comVtbl(args, accelArgsSlotGetKeyEventKind), args, uintptr(unsafe.Pointer(&kind)))
+	return kind, hr
+}
+
+func accelArgsGetVirtualKey(args uintptr) (uint32, uintptr) {
+	var vk uint32
+	hr, _, _ := syscall.SyscallN(comVtbl(args, accelArgsSlotGetVirtualKey), args, uintptr(unsafe.Pointer(&vk)))
+	return vk, hr
+}
+
+func accelArgsGetKeyEventLParam(args uintptr) (int32, uintptr) {
+	var lParam int32
+	hr, _, _ := syscall.SyscallN(comVtbl(args, accelArgsSlotGetKeyEventLParam), args, uintptr(unsafe.Pointer(&lParam)))
+	return lParam, hr
+}
+
+func accelArgsPutHandled(args uintptr, handled bool) uintptr {
+	var v uintptr
+	if handled {
+		v = 1
+	}
+	hr, _, _ := syscall.SyscallN(comVtbl(args, accelArgsSlotPutHandled), args, v)
+	return hr
+}
+
+func markTaskbarFullscreen(hwnd uintptr, fullscreen bool) uintptr {
+	if hwnd == 0 || procCoCreateInstance.Find() != nil {
+		return hresultPointer
+	}
+	var tbl uintptr
+	hr, _, _ := procCoCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidTaskbarList)),
+		0,
+		clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidTaskbarList2)),
+		uintptr(unsafe.Pointer(&tbl)),
+	)
+	if int32(hr) < 0 || tbl == 0 {
+		return hr
+	}
+	defer comRelease(tbl)
+
+	hrInit, _, _ := syscall.SyscallN(comVtbl(tbl, taskbarListSlotHrInit), tbl)
+	if int32(hrInit) < 0 {
+		return hrInit
+	}
+	var flag uintptr
+	if fullscreen {
+		flag = 1
+	}
+	hrMark, _, _ := syscall.SyscallN(comVtbl(tbl, taskbarList2SlotMarkFullscreenWindow), tbl, hwnd, flag)
+	return hrMark
 }
 
 func ctrlNotifyParentPositionChanged(ctrl uintptr) uintptr {
@@ -196,9 +276,9 @@ func ctrlGetCoreWebView2(ctrl uintptr) (uintptr, uintptr) {
 	return wv, hr
 }
 
-func ctrl2PutDefaultBackgroundColor(ctrl2 uintptr, a, r, g, b byte) uintptr {
+func ctrl2PutDefaultBackgroundColor(ctrl2 uintptr, c Color) uintptr {
 	// COREWEBVIEW2_COLOR is a 4-byte struct {A, R, G, B} passed by value.
-	packed := uintptr(a) | (uintptr(r) << 8) | (uintptr(g) << 16) | (uintptr(b) << 24)
+	packed := uintptr(0xFF) | (uintptr(c.R) << 8) | (uintptr(c.G) << 16) | (uintptr(c.B) << 24)
 	hr, _, _ := syscall.SyscallN(comVtbl(ctrl2, ctrl2SlotPutDefaultBackgroundColor), ctrl2, packed)
 	return hr
 }
@@ -293,7 +373,6 @@ func navArgsGetWebErrorStatus(args uintptr) (int32, uintptr) {
 	return status, hr
 }
 
-// comHandler is a minimal GC-pinned COM object implementing IUnknown + Invoke.
 type comHandler struct {
 	vtbl     *[4]uintptr
 	iid      winGUID
@@ -301,10 +380,7 @@ type comHandler struct {
 }
 
 func newCOMHandler(pinner *runtime.Pinner, iid winGUID, invokeFn uintptr) *comHandler {
-	h := &comHandler{
-		iid:      iid,
-		refCount: 1,
-	}
+	h := &comHandler{iid: iid, refCount: 1}
 	vtbl := &[4]uintptr{}
 	vtbl[0] = syscall.NewCallback(func(this, riidPtr, ppvPtr uintptr) uintptr {
 		if ppvPtr == 0 {

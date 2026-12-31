@@ -2,83 +2,11 @@ package maze
 
 import (
 	"fmt"
-	"math"
 	"math/rand/v2"
 	"sort"
+
+	"minotaur/internal/noisefx"
 )
-
-// noise2D implements a compact deterministic 2D gradient value-noise generator
-// used to sculpt smooth topographic weights for Noise-Weighted MST mazes.
-type noise2D struct {
-	perm [512]int
-}
-
-func newNoise2D(rng *rand.Rand) *noise2D {
-	var p [256]int
-	for i := range p {
-		p[i] = i
-	}
-	rng.Shuffle(len(p), func(i, j int) {
-		p[i], p[j] = p[j], p[i]
-	})
-	n := &noise2D{}
-	for i := 0; i < 512; i++ {
-		n.perm[i] = p[i&255]
-	}
-	return n
-}
-
-func fade(t float64) float64 {
-	return t * t * t * (t*(t*6-15) + 10)
-}
-
-func lerp(a, b, t float64) float64 {
-	return a + t*(b-a)
-}
-
-func grad(hash int, x, y float64) float64 {
-	switch hash & 7 {
-	case 0:
-		return x + y
-	case 1:
-		return -x + y
-	case 2:
-		return x - y
-	case 3:
-		return -x - y
-	case 4:
-		return x
-	case 5:
-		return -x
-	case 6:
-		return y
-	default:
-		return -y
-	}
-}
-
-func (n *noise2D) sample(x, y float64) float64 {
-	xi := int(math.Floor(x)) & 255
-	yi := int(math.Floor(y)) & 255
-	xf := x - math.Floor(x)
-	yf := y - math.Floor(y)
-	u := fade(xf)
-	v := fade(yf)
-
-	aa := n.perm[n.perm[xi]+yi]
-	ab := n.perm[n.perm[xi]+yi+1]
-	ba := n.perm[n.perm[xi+1]+yi]
-	bb := n.perm[n.perm[xi+1]+yi+1]
-
-	x1 := lerp(grad(aa, xf, yf), grad(ba, xf-1, yf), u)
-	x2 := lerp(grad(ab, xf, yf-1), grad(bb, xf-1, yf-1), u)
-	return lerp(x1, x2, v)
-}
-
-func (n *noise2D) fbm(x, y float64) float64 {
-	// 2-octave fractal Brownian motion for organic valleys and ridges.
-	return 0.65*n.sample(x, y) + 0.35*n.sample(x*2.1+7.3, y*2.1-3.1)
-}
 
 // NoiseMSTGenerator implements a Topographic Noise-Weighted Minimum Spanning Tree.
 //
@@ -116,7 +44,7 @@ func (NoiseMSTGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []u
 	initialStates := emptyStates(width, height)
 	rec := NewStepRecorder(width * height)
 
-	noise := newNoise2D(rng)
+	noiseSeed := rng.Uint64()
 	type weightedEdge struct {
 		a, b   Coord
 		dir    Direction
@@ -131,13 +59,13 @@ func (NoiseMSTGenerator) Generate(width, height int, rng *rand.Rand) (*Grid, []u
 			if x+1 < width {
 				mx := float64(x) + 0.5
 				my := float64(y)
-				w := noise.fbm(mx*freq, my*freq) + 0.04*rng.Float64()
+				w := noisefx.FBM2D(mx*freq, my*freq, 2, noiseSeed) + 0.04*rng.Float64()
 				edges = append(edges, weightedEdge{a: c, b: Coord{X: x + 1, Y: y}, dir: East, weight: w})
 			}
 			if y+1 < height {
 				mx := float64(x)
 				my := float64(y) + 0.5
-				w := noise.fbm(mx*freq, my*freq) + 0.04*rng.Float64()
+				w := noisefx.FBM2D(mx*freq, my*freq, 2, noiseSeed) + 0.04*rng.Float64()
 				edges = append(edges, weightedEdge{a: c, b: Coord{X: x, Y: y + 1}, dir: South, weight: w})
 			}
 		}

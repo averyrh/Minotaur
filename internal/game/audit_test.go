@@ -256,3 +256,95 @@ func TestStudiesAndSeriesAllSpawnCleanly(t *testing.T) {
 		})
 	}
 }
+
+func TestLethalCombatMoveCollectsPotion(t *testing.T) {
+	t.Run("grid", func(t *testing.T) {
+		res, err := maze.Generate("binary_tree", 7, 5, 444)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := NewSession("kill-potion-grid", res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true})
+
+		var target maze.Coord
+		var dir maze.Direction
+		found := false
+		for _, d := range maze.AllDirections {
+			if nb, ok := sess.playGrid.Neighbor(res.Start, d); ok && sess.playGrid.CanMove(res.Start, d) {
+				target = nb
+				dir = d
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("start had no open neighbor")
+		}
+
+		sess.mu.Lock()
+		sess.player.HP = 5
+		e := newEnemy(101, EnemyScout, target)
+		e.HP = 1
+		sess.player.Enemies = []Enemy{e}
+		sess.player.Potions = []Potion{{ID: 1, Pos: target, Heal: 4}}
+		sess.mu.Unlock()
+
+		mv, err := sess.Move(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mv.Combat || !mv.Moved || !mv.Healed {
+			t.Fatalf("expected lethal combat move onto potion tile to heal player, got %+v", mv)
+		}
+		if mv.Player.HP != 9 || mv.Player.PotionsCollected != 1 || !mv.Player.Potions[0].Collected {
+			t.Fatalf("unexpected post-heal state: hp=%d collected=%d potion=%+v", mv.Player.HP, mv.Player.PotionsCollected, mv.Player.Potions[0])
+		}
+	})
+
+	t.Run("poly", func(t *testing.T) {
+		res, err := maze.GenerateWithTopology(maze.TopologyHex, "prim", 6, 5, 555)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := NewSession("kill-potion-poly", res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess.SpawnWithOptions(SpawnOptions{Enemies: true, RPG: true})
+
+		targetCell := -1
+		for _, a := range sess.polyGraph.Adj[res.Poly.StartCell] {
+			if sess.polyGraph.Edges[a.EdgeID].Open {
+				targetCell = a.Neighbor
+				break
+			}
+		}
+		if targetCell == -1 {
+			t.Fatal("poly start had no open neighbor")
+		}
+
+		sess.mu.Lock()
+		sess.player.HP = 5
+		e := newEnemy(202, EnemyScout, maze.Coord{})
+		e.Cell = targetCell
+		e.prevCell = targetCell
+		e.HP = 1
+		sess.player.Enemies = []Enemy{e}
+		sess.player.Potions = []Potion{{ID: 1, Cell: targetCell, Heal: 4}}
+		sess.mu.Unlock()
+
+		mv, err := sess.MoveToCell(targetCell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mv.Combat || !mv.Moved || !mv.Healed {
+			t.Fatalf("expected lethal poly combat move onto potion tile to heal player, got %+v", mv)
+		}
+		if mv.Player.HP != 9 || mv.Player.PotionsCollected != 1 || !mv.Player.Potions[0].Collected {
+			t.Fatalf("unexpected post-heal poly state: hp=%d collected=%d potion=%+v", mv.Player.HP, mv.Player.PotionsCollected, mv.Player.Potions[0])
+		}
+	})
+}

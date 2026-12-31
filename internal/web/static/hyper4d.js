@@ -81,6 +81,7 @@
 
   const VALID_VIEW_MODES = { morph: 1, gallery: 1, tesseract: 1 };
   const VALID_INNER_MODES = { nowalls: 1, walls: 1, exploded: 1 };
+  const DEFAULT_WIRE_OPACITY = 0.75;
 
   function normalizeViewMode(mode) {
     if (mode === 'hyperslice') return 'morph';
@@ -124,6 +125,28 @@
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
+  }
+
+  function smoothstep(t) {
+    const u = clamp(t, 0, 1);
+    return u * u * (3 - 2 * u);
+  }
+
+  function getWireOpacity(vs) {
+    if (!vs || vs.wireOpacity == null || !Number.isFinite(vs.wireOpacity)) {
+      return DEFAULT_WIRE_OPACITY;
+    }
+    return clamp(vs.wireOpacity, 0, 1);
+  }
+
+  function shapeWireVisibility(baseVis, u, hasPlayerFocus) {
+    if (u <= 0.005) return 0;
+    if (hasPlayerFocus) {
+      const localScale = clamp(u / 0.60, 0, 1);
+      const xrayMix = smoothstep((u - 0.60) / 0.40);
+      return localScale * lerp(clamp(baseVis, 0, 1), 1.0, xrayMix);
+    }
+    return u;
   }
 
   function easeOutCubic(t) {
@@ -552,8 +575,10 @@
       targetRotYW: 0.22,
       zSpread: 1.0,
       targetZSpread: 1.0,
+      explodeSpacing: 2.05,
       viewMode: 'tesseract',
       innerMode: 'nowalls',
+      wireOpacity: DEFAULT_WIRE_OPACITY,
       userPickedMode: false,
       plane: 'xyz',
       fromPlane: 'xyz',
@@ -585,6 +610,7 @@
       sliceTransform: null,
       dragState: null,
       rafId: null,
+      _rafGen: 0,
     };
   }
 
@@ -609,7 +635,9 @@
   }
 
   function cancelTransition(vs) {
-    if (!vs || vs.rafId == null) return;
+    if (!vs) return;
+    vs._rafGen = (vs._rafGen || 0) + 1;
+    if (vs.rafId == null) return;
     if (vs._rafKind === 'timeout') {
       if (typeof global.clearTimeout === 'function') global.clearTimeout(vs.rafId);
     } else if (typeof global.cancelAnimationFrame === 'function') {
@@ -645,6 +673,7 @@
       ? global.requestAnimationFrame.bind(global)
       : (cb) => setTimeout(cb, 16);
     vs._rafKind = useRaf ? 'raf' : 'timeout';
+    const myGen = (vs._rafGen = (vs._rafGen || 0) + 1);
 
     let lastTime = nowMs();
 
@@ -720,9 +749,9 @@
 
       if (typeof requestRender === 'function') requestRender();
 
-      if (moving) {
+      if (moving && vs._rafGen === myGen) {
         vs.rafId = raf(step);
-      } else {
+      } else if (vs._rafGen === myGen) {
         vs.rafId = null;
         vs._rafKind = null;
       }
@@ -735,7 +764,9 @@
     if (!vs) return;
     const next = normalizeViewMode(mode);
     vs.viewMode = next;
-    vs.targetZSpread = (next === 'morph' && normalizeInnerMode(vs.innerMode) === 'exploded') ? 2.05 : 1.0;
+    const usesInner = (next === 'morph' || next === 'gallery');
+    const spacing = Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05;
+    vs.targetZSpread = (usesInner && normalizeInnerMode(vs.innerMode) === 'exploded') ? spacing : 1.0;
     if (next === 'morph') {
       const h = clamp((vs.sliceH != null ? vs.sliceH : vs.activeT) || 0, 0, Math.max(0, vs.morphMaxH || 0));
       vs.morphH = h;
@@ -747,6 +778,26 @@
     const reduced = prefersReducedMotion() && !vs.morphSweeping;
     startTransition(vs, requestRender);
     if (!reduced && typeof requestRender === 'function') requestRender();
+  }
+
+  function setExplodeSpacing(vs, spacing, requestRender) {
+    if (!vs) return;
+    const num = Number(spacing);
+    const clamped = Number.isFinite(num) ? clamp(num, 1.15, 3.60) : 2.05;
+    vs.explodeSpacing = clamped;
+    const usesInner = (vs.viewMode === 'morph' || vs.viewMode === 'gallery');
+    if (usesInner && normalizeInnerMode(vs.innerMode) === 'exploded') {
+      vs.zSpread = clamped;
+      vs.targetZSpread = clamped;
+    }
+    if (typeof requestRender === 'function') requestRender();
+  }
+
+  function setWireOpacity(vs, opacity, requestRender) {
+    if (!vs) return;
+    const num = Number(opacity);
+    vs.wireOpacity = Number.isFinite(num) ? clamp(num, 0, 1) : DEFAULT_WIRE_OPACITY;
+    if (typeof requestRender === 'function') requestRender();
   }
 
   function setMorphH(vs, val, maxH, immediate, requestRender) {
@@ -775,7 +826,9 @@
     if (!vs) return;
     const m = normalizeInnerMode(innerMode);
     vs.innerMode = m;
-    vs.targetZSpread = (vs.viewMode === 'morph' && m === 'exploded') ? 2.05 : 1.0;
+    const usesInner = (vs.viewMode === 'morph' || vs.viewMode === 'gallery');
+    const spacing = Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05;
+    vs.targetZSpread = (usesInner && m === 'exploded') ? spacing : 1.0;
     const reduced = prefersReducedMotion() && !vs.morphSweeping;
     startTransition(vs, requestRender);
     if (!reduced && typeof requestRender === 'function') requestRender();
@@ -1057,9 +1110,149 @@
   function getEnemyKind(enemy) {
     if (!enemy) return 'scout';
     const raw = (enemy.kind || enemy.type || enemy.archetype || enemy.name || 'scout').toString().toLowerCase();
+    if (raw.includes('guard')) return 'guardian';
     if (raw.includes('brute') || raw.includes('heavy') || raw.includes('minotaur')) return 'brute';
     if (raw.includes('stalk') || raw.includes('hunter') || raw.includes('shadow')) return 'stalker';
     return 'scout';
+  }
+
+  function drawGuardianCrest4D(ctx, p, radius, pulse, chargeTelegraph, alpha, theme) {
+    const a = clamp(alpha == null ? 1 : alpha, 0, 1);
+    if (a <= 0.02 || !p) return;
+    const r = Math.max(7, radius);
+    ctx.save();
+    ctx.translate(p.sx, p.sy);
+    if (chargeTelegraph) {
+      const auraR = r * (1.85 + pulse * 0.45);
+      const ag = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, auraR);
+      ag.addColorStop(0, rgbStr([251, 191, 36], a * (0.58 + pulse * 0.24)));
+      ag.addColorStop(0.55, rgbStr([220, 38, 38], a * (0.38 + pulse * 0.18)));
+      ag.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const bg = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.45);
+      bg.addColorStop(0, rgbStr([220, 38, 38], a * 0.36));
+      bg.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = rgbStr([251, 191, 36], a * 0.96);
+    ctx.strokeStyle = rgbStr(theme.isLight ? [127, 29, 29] : [255, 251, 235], a * 0.92);
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.45, -r * 0.2);
+    ctx.lineTo(-r * 1.02, -r * 0.98);
+    ctx.lineTo(-r * 0.15, -r * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(r * 0.45, -r * 0.2);
+    ctx.lineTo(r * 1.02, -r * 0.98);
+    ctx.lineTo(r * 0.15, -r * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.78);
+    ctx.lineTo(r * 0.82, -r * 0.12);
+    ctx.lineTo(r * 0.52, r * 0.78);
+    ctx.lineTo(0, r * 1.0);
+    ctx.lineTo(-r * 0.52, r * 0.78);
+    ctx.lineTo(-r * 0.82, -r * 0.12);
+    ctx.closePath();
+    ctx.fillStyle = rgbStr([185, 28, 28], a * 0.95);
+    ctx.fill();
+    ctx.strokeStyle = rgbStr([251, 191, 36], a * 0.98);
+    ctx.lineWidth = chargeTelegraph ? 2.1 : 1.6;
+    ctx.stroke();
+    ctx.fillStyle = rgbStr(chargeTelegraph ? [254, 240, 138] : [251, 191, 36], a);
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(2, r * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSealedMark4D(ctx, x, y, r, alpha, isLight) {
+    const a = clamp(alpha == null ? 0.75 : alpha, 0, 1);
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.fillStyle = isLight ? rgbStr([71, 85, 105], a * 0.24) : rgbStr([15, 23, 42], a * 0.52);
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isLight ? rgbStr([100, 116, 139], a * 0.72) : rgbStr([148, 163, 184], a * 0.62);
+    ctx.lineWidth = Math.max(1.2, r * 0.22);
+    ctx.lineCap = 'round';
+    const d = r * 0.68;
+    ctx.beginPath();
+    ctx.moveTo(x - d, y - d);
+    ctx.lineTo(x + d, y + d);
+    ctx.moveTo(x + d, y - d);
+    ctx.lineTo(x - d, y + d);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawEchoRiftChevron(ctx, fromPt, toPt, r, pulse, isLight) {
+    if (!fromPt || !toPt) return;
+    const dx = toPt.sx - fromPt.sx;
+    const dy = toPt.sy - fromPt.sy;
+    const len = Math.hypot(dx, dy);
+    if (len < 2) return;
+    const ang = Math.atan2(dy, dx);
+    const dist = r * (1.28 + pulse * 0.22);
+    const cx = fromPt.sx + Math.cos(ang) * dist;
+    const cy = fromPt.sy + Math.sin(ang) * dist;
+    const sz = Math.max(5, r * 0.58);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.fillStyle = isLight ? rgbStr([217, 119, 6], 0.92) : rgbStr([253, 186, 116], 0.95);
+    ctx.strokeStyle = isLight ? 'rgba(120, 53, 15, 0.9)' : 'rgba(255, 251, 235, 0.95)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(sz, 0);
+    ctx.lineTo(-sz * 0.65, -sz * 0.62);
+    ctx.lineTo(-sz * 0.28, 0);
+    ctx.lineTo(-sz * 0.65, sz * 0.62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawTimeRibbon4D(ctx, visitedOrder, getPt, isLight) {
+    if (!Array.isArray(visitedOrder) || visitedOrder.length < 2) return;
+    const tail = visitedOrder.length > 12 ? visitedOrder.slice(visitedOrder.length - 12) : visitedOrder;
+    const segCount = tail.length - 1;
+    if (segCount < 1) return;
+    const coolRgb = isLight ? [67, 56, 202] : [34, 211, 238];
+    const warmRgb = isLight ? [217, 119, 6] : [251, 146, 60];
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < segCount; i++) {
+      const p0 = getPt(tail[i]);
+      const p1 = getPt(tail[i + 1]);
+      if (!p0 || !p1) continue;
+      const t = (i + 1) / segCount;
+      const col = blendRgb(coolRgb, warmRgb, t);
+      const alpha = lerp(0.18, 0.88, t);
+      const lw = lerp(1.6, 3.8, t);
+      ctx.strokeStyle = rgbStr(col, alpha);
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(p0.sx, p0.sy);
+      ctx.lineTo(p1.sx, p1.sy);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // CRITICAL CHAOS ZONE RULE: maze.cellZones[cellId] is an integer zone index into maze.zones[zId].algorithmId
@@ -1210,6 +1403,7 @@
     const visibleSet = fogEnabled ? (toIdSet(player.visibleCells) || new Set()) : null;
     const revealedSet = fogEnabled ? (toIdSet(player.revealedCells) || new Set()) : null;
     const chalkSet = toIdSet(appState && appState.chalkCells);
+    const sealedSet = toIdSet(player && player.sealedCells);
 
     const perfNow = nowMs();
     const rawEcho = appState && appState.echoHint;
@@ -1258,6 +1452,7 @@
       fogEntityFactor,
       fogCellFactor,
       chalkSet,
+      sealedSet,
       echoHint,
       ghostCell,
       compareRouteCells,
@@ -1357,6 +1552,33 @@
     ctx.restore();
   }
 
+  function computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, pitchMin, pitchMax, currentPitch) {
+    const pitches = [pitchMin, pitchMax, clamp(currentPitch, -1.45, 1.45)];
+    let maxProjX = 0.5;
+    let maxProjY = 0.5;
+    for (let pi = 0; pi < pitches.length; pi++) {
+      const p = pitches[pi];
+      const cosP = Math.cos(p);
+      const sinP = Math.sin(p);
+      for (let i = 0; i < 16; i++) {
+        const phi = (i / 16) * Math.PI * 2;
+        const camX = rXY * Math.cos(phi);
+        const ry = rXY * Math.sin(phi);
+        for (let si = -1; si <= 1; si += 2) {
+          const wz = si * hz;
+          const camY = wz * cosP - ry * sinP;
+          const camZ = wz * sinP + ry * cosP;
+          const persp = camDist / Math.max(1.5, camDist - camZ);
+          const px = Math.abs(camX) * persp;
+          const py = Math.abs(camY) * persp;
+          if (px > maxProjX) maxProjX = px;
+          if (py > maxProjY) maxProjY = py;
+        }
+      }
+    }
+    return Math.min(halfW / Math.max(0.5, maxProjX), halfH / Math.max(0.5, maxProjY));
+  }
+
   // ── 3D Projection factory ─────────────────────────────────────────────────
   function createProjector3D(cx, cy, boxW, boxH, w, h, d, vs, opts) {
     const yaw = vs.yaw;
@@ -1375,7 +1597,15 @@
     const camDist = span * 2.65 + 6;
     const minDim = Math.min(boxW, boxH);
     const diag = Math.max(1.5, Math.sqrt(w * w + h * h + (d * zSpread) * (d * zSpread)) * 0.62);
-    const scale = (minDim * ((opts && opts.fitRatio) || 0.66)) / diag;
+    let scale = (minDim * ((opts && opts.fitRatio) || 0.66)) / diag;
+    if (opts && opts.screensaverFit) {
+      const halfW = Math.max(30, (opts.availHalfW != null ? opts.availHalfW : (boxW * 0.5 - Math.max(28, boxW * 0.045))));
+      const halfH = Math.max(30, (opts.availHalfH != null ? opts.availHalfH : (boxH * 0.5 - Math.max(28, boxH * 0.045))));
+      const isExploded = zSpread > 1.05 || (opts.innerMode === 'exploded');
+      const rXY = Math.hypot(w * 0.5, h * 0.5) + (isExploded ? 0.55 : 0.25);
+      const hz = d * 0.5 * zSpread + (opts.innerMode === 'walls' || isExploded ? 0.50 : 0.35);
+      scale = computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, 0.20, 0.60, pitch) * (opts.scaleMult || 1.0);
+    }
 
     function projectWorld(wx, wy, wz) {
       const rx = wx * cosY - wy * sinY;
@@ -1418,7 +1648,7 @@
   }
 
   // ── 4D → 3D → 2D Tesseract Projection factory ─────────────────────────────
-  function createProjector4D(cssW, cssH, w, h, d, sizeT, vs) {
+  function createProjector4D(cssW, cssH, w, h, d, sizeT, vs, opts) {
     const yaw = vs.yaw;
     const pitch = vs.pitch;
     const zoom = clamp(vs.zoom || 1.0, 0.5, 2.2);
@@ -1440,8 +1670,18 @@
     const wCam = 3.8;
     const zCam = 5.4;
     const cx = cssW * 0.5;
-    const cy = cssH * 0.53;
-    const screenScale = Math.min(cssW, cssH) * 0.34;
+    let cy = cssH * 0.53;
+    let screenScale = Math.min(cssW, cssH) * 0.34;
+    if (opts && opts.screensaverFit) {
+      cy = cssH * 0.5;
+      const marginX = Math.max(30, cssW * 0.05);
+      const marginY = Math.max(30, cssH * 0.05);
+      const halfAvail = Math.max(40, Math.min(cssW * 0.5 - marginX, cssH * 0.5 - marginY));
+      const r4 = Math.hypot(w * 0.5 * normScale, h * 0.5 * normScale, d * 0.5 * normScale, sizeT * 0.5 * normScale);
+      const r3 = r4 * wCam / Math.sqrt(Math.max(0.25, wCam * wCam - r4 * r4));
+      const r2 = r3 * zCam / Math.sqrt(Math.max(0.25, zCam * zCam - r3 * r3));
+      screenScale = halfAvail / Math.max(0.5, r2);
+    }
 
     function projectWorld4D(wx, wy, wz, wt) {
       // Optional hyperplane basis rotation Q before XW/YW tesseract orbit
@@ -1616,6 +1856,431 @@
       );
     }
     return proj.projectWorld(wx, wy, wz);
+  }
+
+  function drawWireframeCube3D(ctx, proj, wx, wy, wz, rx, ry, rz, stroke, lineWidth) {
+    const c = [
+      proj.projectWorld(wx - rx, wy - ry, wz - rz),
+      proj.projectWorld(wx + rx, wy - ry, wz - rz),
+      proj.projectWorld(wx + rx, wy + ry, wz - rz),
+      proj.projectWorld(wx - rx, wy + ry, wz - rz),
+      proj.projectWorld(wx - rx, wy - ry, wz + rz),
+      proj.projectWorld(wx + rx, wy - ry, wz + rz),
+      proj.projectWorld(wx + rx, wy + ry, wz + rz),
+      proj.projectWorld(wx - rx, wy + ry, wz + rz),
+    ];
+    const edges = [
+      [0,1],[1,2],[2,3],[3,0],
+      [4,5],[5,6],[6,7],[7,4],
+      [0,4],[1,5],[2,6],[3,7],
+    ];
+    ctx.save();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth || 1.25;
+    ctx.beginPath();
+    for (let i = 0; i < edges.length; i++) {
+      const a = c[edges[i][0]];
+      const b = c[edges[i][1]];
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawEmeraldSolutionSpline(ctx, drawPathFn, lineWidth, alpha, isLight) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    drawPathFn();
+    ctx.strokeStyle = isLight ? `rgba(4, 120, 87, ${(0.11 * a).toFixed(3)})` : `rgba(16, 185, 129, ${(0.13 * a).toFixed(3)})`;
+    ctx.lineWidth = lineWidth * 1.55;
+    ctx.stroke();
+    ctx.strokeStyle = isLight ? `rgba(4, 120, 87, ${(0.90 * a).toFixed(3)})` : `rgba(52, 211, 153, ${(0.88 * a).toFixed(3)})`;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawEquatorialRing3D(ctx, proj, wx, wy, wz, radius, fill, stroke, lineWidth) {
+    const segs = 16;
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < segs; i++) {
+      const phi = (i / segs) * Math.PI * 2;
+      const pt = proj.projectWorld(wx + Math.cos(phi) * radius, wy + Math.sin(phi) * radius, wz);
+      if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+      else ctx.lineTo(pt.sx, pt.sy);
+    }
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth || 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawStartBeacon3D(ctx, proj, wx, wy, wz, sp, theme, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    const pt = proj.projectWorld(wx, wy, wz);
+    const pScale = proj.scale * (proj.zoom != null ? proj.zoom : 1.0) * pt.persp * sp;
+    const ringRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
+    const gemRgb = theme.isLight ? [5, 150, 105] : [167, 243, 208];
+    const gemStroke = theme.isLight ? rgbStr([4, 120, 87], a * 0.9) : rgbStr([236, 253, 245], a * 0.9);
+    drawBeaconHalo(ctx, pt, ringRgb, Math.max(10, pScale * 0.50), a * 0.28);
+    drawEquatorialRing3D(
+      ctx, proj, wx, wy, wz, 0.30 * sp,
+      rgbStr(ringRgb, a * 0.14),
+      rgbStr(ringRgb, a * 0.92),
+      1.6
+    );
+    drawOctahedron3D(ctx, proj, wx, wy, wz, 0.13 * sp, gemRgb, a, gemStroke);
+  }
+
+  function drawStartMarker2D(ctx, x, y, r, isLight, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    const stroke = isLight ? '#047857' : '#34d399';
+    const fill = isLight ? 'rgba(4, 120, 87, 0.15)' : 'rgba(52, 211, 153, 0.16)';
+    const core = isLight ? '#047857' : '#ecfdf5';
+    ctx.save();
+    ctx.globalAlpha *= a;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = clamp(r * 0.24, 1.4, 2.4);
+    ctx.stroke();
+    if (r >= 8) {
+      const tickOut = r + r * 0.22;
+      const tickIn = r * 0.92;
+      ctx.save();
+      ctx.globalAlpha *= 0.55;
+      ctx.lineWidth = clamp(r * 0.12, 1.0, 1.5);
+      ctx.beginPath();
+      ctx.moveTo(x, y - tickIn); ctx.lineTo(x, y - tickOut);
+      ctx.moveTo(x + tickIn, y); ctx.lineTo(x + tickOut, y);
+      ctx.moveTo(x, y + tickIn); ctx.lineTo(x, y + tickOut);
+      ctx.moveTo(x - tickIn, y); ctx.lineTo(x - tickOut, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.8, r * 0.36), 0, Math.PI * 2);
+    ctx.fillStyle = core;
+    ctx.fill();
+    if (r >= 7) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawGoalMarker2D(ctx, x, y, r, locked, isLight, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha *= a;
+    if (locked) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.18)' : 'rgba(203, 213, 225, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = isLight ? '#334155' : '#cbd5e1';
+      ctx.lineWidth = clamp(r * 0.18, 1.3, 1.9);
+      ctx.stroke();
+      const ir = r * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.save();
+      ctx.globalAlpha *= 0.75;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const glowR = r * 1.65;
+      const g = ctx.createRadialGradient(x, y, r * 0.12, x, y, glowR);
+      g.addColorStop(0, 'rgba(251, 191, 36, 0.26)');
+      g.addColorStop(0.6, 'rgba(251, 191, 36, 0.08)');
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.strokeStyle = isLight ? '#92400e' : '#fffbeb';
+      ctx.lineWidth = clamp(r * 0.18, 1.2, 1.9);
+      ctx.stroke();
+
+      const ir = r * 0.44;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? '#fffbeb' : '#fef3c7';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawEntity3D(ctx, proj, wx, wy, wz, sp, kind, info, theme, alpha) {
+    const a = alpha == null ? 1 : clamp(alpha, 0, 1);
+    if (a <= 0.02) return;
+    const pt = proj.projectWorld(wx, wy, wz);
+    const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
+    const s = sp || 1.0;
+    const pScale = proj.scale * (proj.zoom != null ? proj.zoom : 1.0) * pt.persp * s;
+
+    if (kind === 'start') {
+      drawStartBeacon3D(ctx, proj, wx, wy, wz, s, theme, a);
+    } else if (kind === 'goal') {
+      const gr = (0.26 + pulse * 0.03) * s;
+      if (info && info.locked) {
+        drawLockedOctahedron3D(ctx, proj, wx, wy, wz, gr, a, theme.isLight);
+      } else {
+        drawBeaconHalo(ctx, pt, [251, 191, 36], Math.max(12, pScale * 0.62), a * 0.36);
+        drawEquatorialRing3D(
+          ctx, proj, wx, wy, wz, 0.33 * s,
+          null,
+          theme.isLight ? rgbStr([146, 64, 14], a * 0.42) : rgbStr([254, 243, 199], a * 0.50),
+          1.15
+        );
+        const gStroke = theme.isLight ? rgbStr([146, 64, 14], a * 0.85) : rgbStr([255, 251, 235], a * 0.90);
+        drawOctahedron3D(ctx, proj, wx, wy, wz, gr, [251, 191, 36], a, gStroke);
+      }
+    } else if (kind === 'waystone') {
+      drawBeaconHalo(ctx, pt, [34, 211, 238], Math.max(10, pScale * 0.52), a * (0.45 + pulse * 0.25));
+      drawOctahedron3D(
+        ctx, proj, wx, wy, wz, (0.21 + pulse * 0.025) * s,
+        theme.isLight ? [8, 145, 178] : [34, 211, 238],
+        a,
+        rgbStr(theme.isLight ? [91, 33, 182] : [196, 181, 253], a)
+      );
+    } else if (kind === 'potion') {
+      const r = 0.17 * s;
+      const cp = drawShadedCube3D(ctx, proj, wx, wy, wz, r, r, r, [16, 185, 129], a, rgbStr([209, 250, 229], a * 0.8), 0.9);
+      if (cp) {
+        ctx.save();
+        ctx.fillStyle = rgbStr([255, 255, 255], a);
+        ctx.font = `800 ${Math.round(clamp(pScale * 0.26, 8, 14))}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+', cp.sx, cp.sy + 0.5);
+        ctx.restore();
+      }
+    } else if (kind === 'enemy') {
+      const enemy = info && info.enemy;
+      const eKind = getEnemyKind(enemy);
+      if (eKind === 'guardian') {
+        const gr = clamp(pScale * 0.34, 9, 22);
+        drawGuardianCrest4D(ctx, pt, gr, pulse, Boolean(enemy && enemy.chargeTelegraph), a, theme);
+        if (enemy && enemy.maxHp > 0 && enemy.hp < enemy.maxHp) {
+          const bw = clamp(pScale * 0.66, 24, 46);
+          drawHpBar(ctx, pt.sx, pt.sy - gr - 9, bw, 4.5, enemy.hp, enemy.maxHp, theme);
+        }
+      } else {
+      let col = [239, 68, 68];
+      let r = 0.21 * s;
+      let stroke = rgbStr([254, 202, 202], a * 0.8);
+      if (eKind === 'brute') {
+        col = [192, 38, 211];
+        r = 0.27 * s;
+        stroke = rgbStr([245, 208, 254], a * 0.85);
+      } else if (eKind === 'stalker') {
+        col = [244, 63, 94];
+        r = 0.22 * s;
+        stroke = rgbStr([251, 191, 36], a * 0.95);
+      }
+      const alerted = eKind === 'stalker' || !!(enemy && (enemy.alert || enemy.chasing || enemy.alerted));
+      if (alerted) {
+        drawBeaconHalo(ctx, pt, [251, 191, 36], Math.max(10, pScale * 0.52), a * (0.42 + pulse * 0.25));
+      }
+      const cp = drawShadedCube3D(ctx, proj, wx, wy, wz, r, r, r, col, a, stroke, eKind === 'stalker' ? 1.2 : 0.85);
+      if (cp && enemy && enemy.maxHp > 0 && enemy.hp < enemy.maxHp) {
+        const bw = clamp(pScale * 0.52, 16, 36);
+        drawHpBar(ctx, cp.sx, cp.sy - bw * 0.65, bw, 4, enemy.hp, enemy.maxHp, theme);
+      }
+      }
+    } else if (kind === 'player') {
+      const player = (info && info.player) || {};
+      let pCol = parseColorToRgb(theme.active);
+      if (player.defeated) pCol = [100, 116, 139];
+      else if (player.solved) pCol = [52, 211, 153];
+      const r = 0.24 * s;
+      drawBeaconHalo(ctx, pt, pCol, Math.max(12, pScale * 0.56), a * 0.52);
+      const cp = drawShadedCube3D(ctx, proj, wx, wy, wz, r, r, r, pCol, a, rgbStr([255, 255, 255], a * 0.9), 1.25);
+      if (cp && player.rpgEnabled) {
+        const bw = clamp(pScale * 0.62, 22, 44);
+        if (player.maxHp > 0) drawHpBar(ctx, cp.sx, cp.sy - bw * 0.62, bw, 5, player.hp, player.maxHp, theme);
+        if (player.level != null) {
+          ctx.save();
+          ctx.fillStyle = theme.playerLevelText;
+          ctx.font = `800 ${Math.round(clamp(pScale * 0.28, 9, 14))}px ui-sans-serif, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(player.level), cp.sx, cp.sy + 0.5);
+          ctx.restore();
+        }
+      }
+    } else if (kind === 'ghost') {
+      drawGhostOrb(ctx, pt.sx, pt.sy, clamp(pScale * 0.24, 5, 14), pulse, theme.isLight);
+    }
+  }
+
+  function drawPlayerRoomCage3D(ctx, proj, u, v, w3, mask, plane, theme) {
+    const x0 = u - proj.w * 0.5, x1 = x0 + 1;
+    const y0 = v - proj.h * 0.5, y1 = y0 + 1;
+    const z0 = (w3 + 0.5 - proj.d * 0.5) * proj.zSpread - 0.5, z1 = z0 + 1;
+    const eps = 0.004;
+    const wallDefs = [
+      { bit: plane.vNegBit, pts: [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], fillPts: [[x0-eps,y0,z0-eps],[x1+eps,y0,z0-eps],[x1+eps,y0,z1+eps],[x0-eps,y0,z1+eps]] },
+      { bit: plane.vPosBit, pts: [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y1,z0-eps],[x1+eps,y1,z0-eps],[x1+eps,y1,z1+eps],[x0-eps,y1,z1+eps]] },
+      { bit: plane.uNegBit, pts: [[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]], fillPts: [[x0,y0-eps,z0-eps],[x0,y1+eps,z0-eps],[x0,y1+eps,z1+eps],[x0,y0-eps,z1+eps]] },
+      { bit: plane.uPosBit, pts: [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]], fillPts: [[x1,y0-eps,z0-eps],[x1,y1+eps,z0-eps],[x1,y1+eps,z1+eps],[x1,y0-eps,z1+eps]] },
+      { bit: plane.wPosBit, pts: [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], fillPts: [[x0-eps,y0-eps,z1],[x1+eps,y0-eps,z1],[x1+eps,y1+eps,z1],[x0-eps,y1+eps,z1]] },
+      { bit: plane.wNegBit, pts: [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]], fillPts: [[x0-eps,y0-eps,z0],[x1+eps,y0-eps,z0],[x1+eps,y1+eps,z0],[x0-eps,y1+eps,z0]] },
+    ];
+    const paneItems = [];
+    const uniqueEdges = new Map();
+    const ptKey = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)},${Math.round(p[2] * 1000)}`;
+    for (let i = 0; i < wallDefs.length; i++) {
+      const wd = wallDefs[i];
+      if ((mask & wd.bit) === 0) continue;
+      const ppts = wd.fillPts.map((p) => proj.projectWorld(p[0], p[1], p[2]));
+      const camZ = (ppts[0].camZ + ppts[1].camZ + ppts[2].camZ + ppts[3].camZ) * 0.25;
+      paneItems.push({ ppts, camZ });
+      for (let j = 0; j < 4; j++) {
+        const a = wd.pts[j];
+        const b = wd.pts[(j + 1) % 4];
+        const ka = ptKey(a);
+        const kb = ptKey(b);
+        const ek = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        if (!uniqueEdges.has(ek)) {
+          uniqueEdges.set(ek, [proj.projectWorld(a[0], a[1], a[2]), proj.projectWorld(b[0], b[1], b[2])]);
+        }
+      }
+    }
+    paneItems.sort((a, b) => a.camZ - b.camZ);
+    for (let i = 0; i < paneItems.length; i++) {
+      drawPolygon(ctx, paneItems[i].ppts, theme.cubeWallPane, null, 0);
+    }
+    if (uniqueEdges.size > 0) {
+      const paneStroke = theme.isLight ? 'rgba(100, 78, 52, 0.55)' : 'rgba(148, 163, 184, 0.55)';
+      ctx.save();
+      ctx.strokeStyle = paneStroke;
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      uniqueEdges.forEach((seg) => {
+        ctx.moveTo(seg[0].sx, seg[0].sy);
+        ctx.lineTo(seg[1].sx, seg[1].sy);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawPolyPlayerRoomCage3D(ctx, proj, info, edgeOpen, baseIdx, z, t, wIdx, planeId, theme) {
+    const cell = info.baseCells[baseIdx];
+    if (!cell || !Array.isArray(cell.vertices) || cell.vertices.length < 3) return;
+    const zBase = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
+    const zTop = zBase + info.layerSpacing;
+    const paneItems = [];
+    const uniqueEdges = new Map();
+    const ptKey = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)},${Math.round(p[2] * 1000)}`;
+    const toWorld = (px, py, wz) => [px - info.boundsW * 0.5, py - info.boundsH * 0.5, wz];
+    const addSeg = (w0, w1) => {
+      const k0 = ptKey(w0);
+      const k1 = ptKey(w1);
+      const ek = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
+      if (!uniqueEdges.has(ek)) {
+        uniqueEdges.set(ek, [proj.projectWorld(w0[0], w0[1], w0[2]), proj.projectWorld(w1[0], w1[1], w1[2])]);
+      }
+    };
+
+    for (let i = 0; i < info.baseEdges.length; i++) {
+      const be = info.baseEdges[i];
+      if (be.a !== baseIdx && be.b !== baseIdx) continue;
+      const isClosed = (be.b === -1) || !isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, z, t, i));
+      if (!isClosed) continue;
+      const w0 = toWorld(be.p1.x, be.p1.y, zBase);
+      const w1 = toWorld(be.p2.x, be.p2.y, zBase);
+      const w2 = toWorld(be.p2.x, be.p2.y, zTop);
+      const w3 = toWorld(be.p1.x, be.p1.y, zTop);
+      const ppts = [
+        proj.projectWorld(w0[0], w0[1], w0[2]),
+        proj.projectWorld(w1[0], w1[1], w1[2]),
+        proj.projectWorld(w2[0], w2[1], w2[2]),
+        proj.projectWorld(w3[0], w3[1], w3[2]),
+      ];
+      paneItems.push({ ppts, camZ: (ppts[0].camZ + ppts[1].camZ + ppts[2].camZ + ppts[3].camZ) * 0.25 });
+      addSeg(w0, w1);
+      addSeg(w1, w2);
+      addSeg(w2, w3);
+      addSeg(w3, w0);
+    }
+
+    const pushCap = (wz) => {
+      const wVerts = cell.vertices.map((v) => toWorld(v.x, v.y, wz));
+      const ppts = wVerts.map((w) => proj.projectWorld(w[0], w[1], w[2]));
+      let zSum = 0;
+      for (let j = 0; j < ppts.length; j++) zSum += ppts[j].camZ;
+      paneItems.push({ ppts, camZ: zSum / ppts.length });
+      for (let j = 0; j < wVerts.length; j++) addSeg(wVerts[j], wVerts[(j + 1) % wVerts.length]);
+    };
+    const dimW = planeId === 'xyt' ? info.sizeT : info.depth;
+    const hasUp = wIdx < dimW - 1 && getPolyWEdgeOpen(info, edgeOpen, baseIdx, wIdx, planeId === 'xyt' ? z : t, planeId);
+    const hasDown = wIdx > 0 && getPolyWEdgeOpen(info, edgeOpen, baseIdx, wIdx - 1, planeId === 'xyt' ? z : t, planeId);
+    if (!hasUp) pushCap(zTop);
+    if (!hasDown) pushCap(zBase);
+
+    paneItems.sort((a, b) => a.camZ - b.camZ);
+    for (let i = 0; i < paneItems.length; i++) {
+      drawPolygon(ctx, paneItems[i].ppts, theme.cubeWallPane, null, 0);
+    }
+    if (uniqueEdges.size > 0) {
+      const paneStroke = theme.isLight ? 'rgba(100, 78, 52, 0.58)' : 'rgba(148, 163, 184, 0.58)';
+      ctx.save();
+      ctx.strokeStyle = paneStroke;
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      uniqueEdges.forEach((seg) => {
+        ctx.moveTo(seg[0].sx, seg[0].sy);
+        ctx.lineTo(seg[1].sx, seg[1].sy);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function drawBeaconHalo(ctx, pt, colorRgb, radius, alpha) {
@@ -1919,6 +2584,31 @@
     ctx.restore();
   }
 
+  function drawExplodedShaftBeam3D(ctx, p0, p1, beamRgb, isActivePair, alphaScale, isGallery, isLight, activeAlphaOverride) {
+    const aScale = alphaScale == null ? 1 : alphaScale;
+    const baseAlpha = isActivePair
+      ? (activeAlphaOverride != null ? activeAlphaOverride : 0.76)
+      : (activeAlphaOverride != null ? activeAlphaOverride * 0.5 : 0.34);
+    const alpha = clamp(baseAlpha * aScale, 0, 1);
+    if (alpha <= 0.015) return;
+    const outerW = isGallery ? (isActivePair ? 2.2 : 1.2) : (isActivePair ? 2.6 : 1.5);
+    const coreW = isGallery ? (isActivePair ? 0.85 : 0.5) : (isActivePair ? 1.0 : 0.6);
+
+    ctx.strokeStyle = rgbStr(beamRgb, alpha);
+    ctx.lineWidth = outerW;
+    ctx.beginPath();
+    ctx.moveTo(p0.sx, p0.sy);
+    ctx.lineTo(p1.sx, p1.sy);
+    ctx.stroke();
+
+    ctx.strokeStyle = rgbStr(isLight ? [255, 252, 245] : [255, 255, 255], alpha * 0.45);
+    ctx.lineWidth = coreW;
+    ctx.beginPath();
+    ctx.moveTo(p0.sx, p0.sy);
+    ctx.lineTo(p1.sx, p1.sy);
+    ctx.stroke();
+  }
+
   function drawCorridorTubes3D(ctx, segments) {
     if (!segments || segments.length === 0) return;
     segments.sort((a, b) => a.camZ - b.camZ);
@@ -2067,6 +2757,16 @@
       }
     } else if (kind === 'enemy') {
       const eKind = getEnemyKind(info.enemy);
+      if (eKind === 'guardian') {
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
+        const gr = Math.max(7, r * 1.42);
+        drawGuardianCrest4D(ctx, pt, gr, pulse, Boolean(info.enemy && info.enemy.chargeTelegraph), a, theme);
+        if (info.enemy && info.enemy.maxHp > 0) {
+          drawHpBar(ctx, pt.sx, pt.sy - gr - 7, Math.max(20, gr * 2.4), 4, info.enemy.hp, info.enemy.maxHp, theme);
+        }
+        ctx.restore();
+        return;
+      }
       const er = r * (eKind === 'brute' ? 1.16 : 0.92);
       const fill = eKind === 'brute' ? '#c026d3' : eKind === 'stalker' ? '#f43f5e' : '#ef4444';
       const stroke = eKind === 'stalker' ? '#fbbf24' : (theme.isLight ? '#1f2937' : '#ffffff');
@@ -2106,38 +2806,11 @@
       ctx.textBaseline = 'middle';
       ctx.fillText('+', pt.sx, pt.sy + 0.5);
     } else if (kind === 'start') {
-      const sr = Math.max(4, r * 0.9);
-      ctx.strokeStyle = theme.isLight ? '#047857' : '#34d399';
-      ctx.lineWidth = 1.8;
-      ctx.strokeRect(pt.sx - sr, pt.sy - sr, sr * 2, sr * 2);
+      const sr = Math.max(4.5, r * 0.92);
+      drawStartMarker2D(ctx, pt.sx, pt.sy, sr, theme.isLight, 1.0);
     } else if (kind === 'goal') {
-      const gr = Math.max(5, r * 1.08);
-      if (info && info.locked) {
-        ctx.fillStyle = theme.isLight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(203, 213, 225, 0.14)';
-        ctx.strokeStyle = theme.isLight ? '#475569' : '#cbd5e1';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(pt.sx, pt.sy - gr);
-        ctx.lineTo(pt.sx + gr, pt.sy);
-        ctx.lineTo(pt.sx, pt.sy + gr);
-        ctx.lineTo(pt.sx - gr, pt.sy);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        drawBeaconHalo(ctx, pt, [251, 191, 36], gr * 2.4, 0.65);
-        ctx.fillStyle = '#fbbf24';
-        ctx.strokeStyle = theme.isLight ? '#78350f' : '#fffbeb';
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.moveTo(pt.sx, pt.sy - gr);
-        ctx.lineTo(pt.sx + gr, pt.sy);
-        ctx.lineTo(pt.sx, pt.sy + gr);
-        ctx.lineTo(pt.sx - gr, pt.sy);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
+      const gr = Math.max(5.5, r * 1.10);
+      drawGoalMarker2D(ctx, pt.sx, pt.sy, gr, Boolean(info && info.locked), theme.isLight, 1.0);
     } else if (kind === 'waystone') {
       const wr = Math.max(4.5, r * 0.95);
       const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
@@ -2171,14 +2844,16 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
     const activeCell = appState.activeCell != null ? appState.activeCell : -1;
 
     const alphaScale = (opts && opts.alphaScale != null) ? clamp(opts.alphaScale, 0, 1) : 1.0;
-    const innerMode = (opts && opts.innerMode) || vs.innerMode || 'cutaway';
+    const innerMode = normalizeInnerMode((opts && opts.innerMode) || vs.innerMode);
+    const wireOpacity = getWireOpacity(vs);
+    const hasPlayer = playerCell >= 0;
     const recordHits = !(opts && opts.recordHits === false);
     const hitPriority = (opts && opts.hitPriority) || 0;
     const ghostTintRgb = opts && opts.ghostTintRgb;
@@ -2198,15 +2873,23 @@
     const wallPaneRgb = parseColorToRgb(theme.cubeWallPane);
     const futureRgb = parseColorToRgb(theme.hyperFuture);
     const pastRgb = parseColorToRgb(theme.hyperPast);
+    const solRgb = parseColorToRgb(theme.active);
+    const shaftRgb = parseColorToRgb(theme.cubeShaftUp);
+    const outlineRgb = parseColorToRgb(theme.cubeCorridorOutline);
+    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, 0.48);
+    const frameRgb = parseColorToRgb(theme.cubeFrame);
+    const textRgb = parseColorToRgb(theme.cubeText);
+    const emeraldRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
 
     const focusW = clamp((vs.sliceW != null ? vs.sliceW : vs.sliceZ) || 0, 0, dimW - 1);
-    const bfsFocus = (playerCell >= 0 && innerMode === 'cutaway')
+    const bfsFocus = hasPlayer
       ? computeBfsDistances4D(walls4d, w, h, d, sizeT, playerCell, isGallery ? 3 : 5)
       : null;
 
     if (!(opts && opts.skipBoundingBox)) {
+      const highContrast = isGallery && Boolean(appState && appState.ui && appState.ui.galleryHighContrast);
       const boxHighlight = (opts && opts.highlightFrame) ? theme.active : (ghostTintRgb ? rgbStr(ghostTintRgb, 0.7) : null);
-      drawBoundingCube3D(ctx, proj, theme, alphaScale, boxHighlight);
+      drawBoundingCube3D(ctx, proj, theme, highContrast ? Math.min(1.45, alphaScale * 1.45) : alphaScale, boxHighlight);
     }
 
     // Helper: map local (u, v, w3) at fixed h = sliceHVal to global 4D cellID
@@ -2344,8 +3027,10 @@
           const mask = walls4d ? walls4d[cid] : 255;
           const state = cellStates ? cellStates[cid] : 0;
           const isPlayer = cid === playerCell;
-          const isGoal = cid === goalCell;
-          const isStart = cid === startCell;
+          const solPreviewPC = Boolean(appState.showSolution && optimalCells.length > 1);
+          const playerActivePC = Boolean(player && player.active);
+          const isGoal = (playerActivePC ? !player.goalHidden : solPreviewPC) && cid === goalCell;
+          const isStart = (playerActivePC ? (((player.moves || 0) > 0 || solPreviewPC) && cid !== playerCell) : solPreviewPC) && cid === startCell;
           const isActive = cid === activeCell;
           const isHighlight = highlightSet.has(cid);
           const isVisited = visitedSet.has(cid);
@@ -2356,27 +3041,17 @@
           const hasPotion = potionCells.has(cid);
 
           let vis = 1.0;
-          if (innerMode === 'slice') {
-            if (w3 === focusW) vis = 1.0;
-            else if (Math.abs(w3 - focusW) === 1) vis = 0.14;
-            else vis = 0.0;
-          } else if (innerMode === 'cutaway') {
-            if (isPlayer || isGoal || isStart || isActive || isHighlight || hasEnemy || hasPotion || isOptimal || isVisited) {
-              vis = 1.0;
-            } else if (bfsFocus) {
-              const dist = bfsFocus.get(cid);
-              if (dist != null) vis = Math.max(0.32, 1.0 - dist * 0.14);
-              else if (hasFuture || hasPast) vis = 0.28;
-              else vis = 0.12;
-            } else if (hasFuture || hasPast || state > 0) {
-              vis = isGallery ? 0.62 : 0.68;
-            } else {
-              vis = 0.24;
-            }
-          } else if (innerMode === 'xray') {
-            vis = (isPlayer || isGoal || isActive || hasEnemy || hasPotion || isOptimal) ? 0.95 : 0.36;
+          if (isPlayer || isGoal || isStart || isActive || isHighlight || hasEnemy || hasPotion || isOptimal || isVisited) {
+            vis = 1.0;
+          } else if (bfsFocus) {
+            const dist = bfsFocus.get(cid);
+            if (dist != null) vis = Math.max(0.32, 1.0 - dist * 0.14);
+            else if (hasFuture || hasPast) vis = 0.28;
+            else vis = 0.12;
+          } else if (hasFuture || hasPast || state > 0) {
+            vis = isGallery ? 0.62 : 0.68;
           } else {
-            vis = 0.92;
+            vis = isGallery ? 0.44 : 0.52;
           }
 
           const ii = idxUvw(u, v, w3);
@@ -2394,50 +3069,22 @@
     const camZSpan = Math.max(0.01, maxCamZ - minCamZ);
     cells.sort((a, b) => a.pt.camZ - b.pt.camZ);
 
-    // Unified continuous translucent floor plate(s) for slice and exploded modes
-    if (innerMode === 'slice') {
-      drawLayerFloorPlate3D(
-        ctx, proj, focusW,
-        rgbStr(floorRgb, alphaScale * (theme.isLight ? 0.32 : 0.24)),
-        rgbStr(eraRgb, alphaScale * 0.36),
-        0.9
-      );
-    } else if (innerMode === 'exploded') {
-      const layerOrder = [];
-      for (let z = 0; z < dimW; z++) {
-        layerOrder.push({ z, camZ: proj.projectWorld(0, 0, (z - proj.d * 0.5) * proj.zSpread + (proj.zSpread - 1) * 0.5).camZ });
-      }
-      layerOrder.sort((a, b) => a.camZ - b.camZ);
-      for (let i = 0; i < layerOrder.length; i++) {
-        drawLayerFloorPlate3D(
-          ctx, proj, layerOrder[i].z,
-          rgbStr(floorRgb, alphaScale * (theme.isLight ? 0.22 : 0.16)),
-          rgbStr(eraRgb, alphaScale * 0.26),
-          0.75
-        );
-      }
-    }
-
-    // Pass 1: Seamless floor tiles (only where required for clarity/highlights)
-    const hoveredBorders = [];
-    for (let i = 0; i < cells.length; i++) {
-      const { cid, x, y, z, isPlayer, isGoal, isVisited, isOptimal, vis } = cells[i];
-      const cellAlpha = vis * alphaScale;
-      if (cellAlpha <= 0.02) continue;
+    const drawSliceTile = (c, alphaMult) => {
+      const { cid, x, y, z, isPlayer, isGoal, isVisited, isOptimal, vis } = c;
+      const cellAlpha = vis * alphaScale * alphaMult;
+      if (cellAlpha <= 0.02) return null;
 
       const isHovered = vs.hoverTargetCell === cid;
       const zoneTint = getZoneTint(appState, cid);
       const heatRgb = getHeatmapTint(appState, cid, theme.isLight);
 
-      const drawTiles = (innerMode === 'slice' && z === focusW) ||
-        innerMode === 'exploded' ||
-        isVisited || isOptimal || isPlayer || isGoal || isHovered ||
-        heatRgb != null || (zoneTint && zoneTint.focused);
+      const drawTiles = (innerMode === 'walls' && z === focusW) ||
+        innerMode === 'exploded';
 
-      if (!drawTiles) continue;
+      if (!drawTiles) return null;
 
       let tileRgb = floorRgb;
-      let tileAlpha = cellAlpha * (innerMode === 'slice' && z === focusW ? 0.14 : (innerMode === 'exploded' ? 0.16 : 0.20));
+      let tileAlpha = cellAlpha * 0.16;
       let hasTint = false;
 
       if (zoneTint) {
@@ -2449,12 +3096,12 @@
         tileAlpha = cellAlpha * 0.28;
         hasTint = true;
       } else if (isVisited) {
-        tileRgb = blendRgb(eraRgb, parseColorToRgb(theme.active), 0.32);
-        tileAlpha = cellAlpha * 0.22;
+        tileRgb = [251, 146, 60];
+        tileAlpha = cellAlpha * 0.24;
         hasTint = true;
       } else if (isOptimal) {
-        tileRgb = parseColorToRgb(theme.active);
-        tileAlpha = cellAlpha * 0.24;
+        tileRgb = emeraldRgb;
+        tileAlpha = cellAlpha * 0.15;
         hasTint = true;
       } else if (isPlayer || isGoal) {
         tileRgb = parseColorToRgb(isGoal ? '#fbbf24' : theme.active);
@@ -2462,166 +3109,227 @@
         hasTint = true;
       }
 
-      if (hasTint || innerMode === 'slice' && z === focusW || innerMode === 'exploded') {
-        drawFloorTile3D(
-          ctx, proj, x, y, z,
-          rgbStr(tileRgb, tileAlpha),
-          null,
-          0,
-          -0.006
+      if (hasTint) {
+        drawFloorTile3D(ctx, proj, x, y, z, rgbStr(tileRgb, tileAlpha), null, 0, -0.006);
+      }
+      if ((zoneTint && zoneTint.focused) || isHovered) {
+        return {
+          x, y, z,
+          stroke: isHovered
+            ? rgbStr(solRgb, 0.95)
+            : rgbStr(zoneTint.rgb, clamp(cellAlpha * 0.95, 0, 1)),
+          lineWidth: isHovered ? 1.8 : 1.4,
+        };
+      }
+      return null;
+    };
+
+    const drawSliceWallStack = (w3, wh, fillRatio, strokeRatio) => {
+      drawMergedWalls3D(ctx, proj, dimU, dimV, w3, (orient, u, v) => {
+        const isH = orient === 'h';
+        const cA_u = isH ? u : u - 1;
+        const cA_v = isH ? v - 1 : v;
+        const cB_u = u;
+        const cB_v = v;
+        const inA = cA_u >= 0 && cA_u < dimU && cA_v >= 0 && cA_v < dimV;
+        const inB = cB_u >= 0 && cB_u < dimU && cB_v >= 0 && cB_v < dimV;
+        if (!inA && !inB) return null;
+
+        const cidA = inA ? cellIdByUvw[idxUvw(cA_u, cA_v, w3)] : -1;
+        const cidB = inB ? cellIdByUvw[idxUvw(cB_u, cB_v, w3)] : -1;
+        const bitA = isH ? plane.vPosBit : plane.uPosBit;
+        const bitB = isH ? plane.vNegBit : plane.uNegBit;
+
+        const closedA = inA && walls4d ? (walls4d[cidA] & bitA) !== 0 : false;
+        const closedB = inB && walls4d ? (walls4d[cidB] & bitB) !== 0 : false;
+        if (!closedA && !closedB) return null;
+
+        const visA = inA ? visByUvw[idxUvw(cA_u, cA_v, w3)] : 0;
+        const visB = inB ? visByUvw[idxUvw(cB_u, cB_v, w3)] : 0;
+        const segVis = Math.max(visA, visB, isGallery ? 0.65 : 0.45);
+        const segAlpha = segVis * alphaScale;
+        if (segAlpha <= 0.02) return null;
+
+        const alphaBucket = Math.round(segAlpha * 10);
+        return {
+          height: wh,
+          key: `w:${alphaBucket}:${wh}`,
+          fill: rgbStr(wallPaneRgb, segAlpha * fillRatio),
+          stroke: rgbStr(wallRgb, segAlpha * strokeRatio),
+          lineWidth: isGallery ? 0.75 : 0.85,
+        };
+      });
+    };
+
+    if (innerMode === 'exploded') {
+      // Luminous vertical ±W elevator shaft beams between separated stacks
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let w3 = 0; w3 < dimW - 1; w3++) {
+        const isActivePair = (w3 === focusW || w3 + 1 === focusW);
+        for (let v = 0; v < dimV; v++) {
+          for (let u = 0; u < dimU; u++) {
+            const ii = idxUvw(u, v, w3);
+            const cid = cellIdByUvw[ii];
+            const openW = walls4d ? (walls4d[cid] & plane.wPosBit) === 0 : false;
+            if (!openW) continue;
+            const p0 = proj.projectCell(u, v, w3);
+            const p1 = proj.projectCell(u, v, w3 + 1);
+            drawExplodedShaftBeam3D(ctx, p0, p1, shaftRgb, isActivePair, alphaScale, isGallery, theme.isLight);
+          }
+        }
+      }
+      ctx.restore();
+
+      // Back-to-front exploded stacks with floor plate, label, tints, and raised walls
+      const layerOrder = [];
+      for (let w3 = 0; w3 < dimW; w3++) {
+        const zFloor = (w3 - proj.d * 0.5) * proj.zSpread + (proj.zSpread - 1) * 0.5;
+        layerOrder.push({ w3, zFloor, camZ: proj.projectWorld(0, 0, zFloor).camZ });
+      }
+      layerOrder.sort((a, b) => a.camZ - b.camZ);
+
+      for (let li = 0; li < layerOrder.length; li++) {
+        const { w3, zFloor } = layerOrder[li];
+        const isActiveStack = w3 === focusW;
+        drawLayerFloorPlate3D(
+          ctx, proj, w3,
+          rgbStr(floorRgb, alphaScale * (isActiveStack ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13))),
+          isActiveStack ? rgbStr(solRgb, alphaScale * 0.78) : rgbStr(frameRgb, alphaScale * 0.32),
+          isActiveStack ? 1.4 : 0.75
+        );
+
+        if (!isGallery || isActiveGallery) {
+          const lblPt = proj.projectWorld(-proj.w * 0.5 - 0.35, 0, zFloor);
+          ctx.save();
+          ctx.font = `${isActiveStack ? '700' : '600'} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96 * alphaScale) : rgbStr(textRgb, 0.65 * alphaScale);
+          ctx.fillText(`${plane.wName}${w3}`, lblPt.sx, lblPt.sy);
+          ctx.restore();
+        }
+
+        const stackBorders = [];
+        for (let i = 0; i < cells.length; i++) {
+          if (cells[i].z !== w3) continue;
+          const b = drawSliceTile(cells[i], isActiveStack ? 1.0 : 0.78);
+          if (b) stackBorders.push(b);
+        }
+        for (let i = 0; i < stackBorders.length; i++) {
+          const b = stackBorders[i];
+          drawFloorTile3D(ctx, proj, b.x, b.y, b.z, null, b.stroke, b.lineWidth, -0.002);
+        }
+
+        if (isActiveStack) {
+          drawSliceWallStack(w3, 0.42, 0.32, 0.70);
+        } else {
+          drawSliceWallStack(w3, 0.36, 0.18, 0.46);
+        }
+      }
+    } else {
+      // nowalls or walls mode
+      if (innerMode === 'walls') {
+        drawLayerFloorPlate3D(
+          ctx, proj, focusW,
+          rgbStr(floorRgb, alphaScale * lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity)),
+          rgbStr(frameRgb, alphaScale * 0.72),
+          1.15
         );
       }
 
-      if ((zoneTint && zoneTint.focused) || isHovered) {
-        hoveredBorders.push({
-          x, y, z,
-          stroke: isHovered
-            ? rgbStr(parseColorToRgb(theme.active), 0.95)
-            : rgbStr(zoneTint.rgb, clamp(cellAlpha * 0.95, 0, 1)),
-          lineWidth: isHovered ? 1.8 : 1.4,
-        });
-      }
-    }
-
-    for (let i = 0; i < hoveredBorders.length; i++) {
-      const b = hoveredBorders[i];
-      drawFloorTile3D(ctx, proj, b.x, b.y, b.z, null, b.stroke, b.lineWidth, -0.002);
-    }
-
-    // Pass 2: Deduplicated & collinear-merged raised walls (slice, exploded, focal cutaway)
-    const wallLayers = [];
-    if (innerMode === 'slice') {
-      wallLayers.push(focusW);
-    } else if (innerMode === 'exploded' && !isGallery) {
-      for (let z = 0; z < dimW; z++) wallLayers.push(z);
-    } else if (innerMode === 'cutaway' && !isGallery) {
-      for (let z = 0; z < dimW; z++) wallLayers.push(z);
-    }
-
-    if (wallLayers.length > 0) {
-      const wh = innerMode === 'exploded' ? 0.42 : 0.54;
-      const fillRatio = theme.isLight ? 0.24 : 0.28;
-      const strokeRatio = theme.isLight ? 0.68 : 0.58;
-      const isFocalCell = (cid) => cid === playerCell || (bfsFocus && bfsFocus.has(cid) && bfsFocus.get(cid) <= 1);
-
-      for (let li = 0; li < wallLayers.length; li++) {
-        const w3 = wallLayers[li];
-        drawMergedWalls3D(ctx, proj, dimU, dimV, w3, (orient, u, v) => {
-          const isH = orient === 'h';
-          const cA_u = isH ? u : u - 1;
-          const cA_v = isH ? v - 1 : v;
-          const cB_u = u;
-          const cB_v = v;
-          const inA = cA_u >= 0 && cA_u < dimU && cA_v >= 0 && cA_v < dimV;
-          const inB = cB_u >= 0 && cB_u < dimU && cB_v >= 0 && cB_v < dimV;
-          if (!inA && !inB) return null;
-
-          const cidA = inA ? cellIdByUvw[idxUvw(cA_u, cA_v, w3)] : -1;
-          const cidB = inB ? cellIdByUvw[idxUvw(cB_u, cB_v, w3)] : -1;
-          const bitA = isH ? plane.vPosBit : plane.uPosBit;
-          const bitB = isH ? plane.vNegBit : plane.uNegBit;
-
-          const closedA = inA && walls4d ? (walls4d[cidA] & bitA) !== 0 : false;
-          const closedB = inB && walls4d ? (walls4d[cidB] & bitB) !== 0 : false;
-          if (!closedA && !closedB) return null;
-
-          if (innerMode === 'cutaway') {
-            const focalA = inA && isFocalCell(cidA);
-            const focalB = inB && isFocalCell(cidB);
-            if (!focalA && !focalB) return null;
-          }
-
-          const visA = inA ? visByUvw[idxUvw(cA_u, cA_v, w3)] : 0;
-          const visB = inB ? visByUvw[idxUvw(cB_u, cB_v, w3)] : 0;
-          const segAlpha = Math.max(visA, visB) * alphaScale;
-          if (segAlpha <= 0.02) return null;
-
-          const alphaBucket = Math.round(segAlpha * 10);
-          return {
-            height: wh,
-            key: `w:${alphaBucket}`,
-            fill: rgbStr(wallPaneRgb, segAlpha * fillRatio),
-            stroke: rgbStr(wallRgb, segAlpha * strokeRatio),
-            lineWidth: 0.85,
-          };
-        });
-      }
-    }
-
-    // Pass 3: Two-pass round-capped seamless 3D corridor tubes
-    if (innerMode === 'xray' || innerMode === 'cutaway' || isGallery) {
-      const tubeSegments = [];
-      const outerW = isGallery ? 2.0 : 2.6;
-      const innerW = outerW * 0.55;
-      const solRgb = parseColorToRgb(theme.active);
-      const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
-      const coreDirs = [
-        [plane.uPosBit, 1, 0, 0],
-        [plane.vPosBit, 0, 1, 0],
-        [plane.wPosBit, 0, 0, 1],
-      ];
-
+      // Pass 1: Seamless floor tiles (only for highlights/hovered)
+      const hoveredBorders = [];
       for (let i = 0; i < cells.length; i++) {
-        const c = cells[i];
-        if (innerMode === 'cutaway' && c.vis < 0.25 && !isGallery) continue;
-        const zoneA = getZoneTint(appState, c.cid);
-        const heatA = getHeatmapTint(appState, c.cid, theme.isLight);
-        const optA = appState.showSolution && optimalSet.has(c.cid);
-
-        for (let k = 0; k < coreDirs.length; k++) {
-          const [bit, du, dv, dw] = coreDirs[k];
-          if ((c.mask & bit) !== 0) continue;
-          const nu = c.x + du, nv = c.y + dv, nw = c.z + dw;
-          if (nu >= dimU || nv >= dimV || nw >= dimW) continue;
-          const nIdx = idxUvw(nu, nv, nw);
-          const nCid = cellIdByUvw[nIdx];
-          const nPt = proj.projectCell(nu, nv, nw);
-          const midCamZ = (c.pt.camZ + nPt.camZ) * 0.5;
-          const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
-
-          let baseAlpha;
-          if (isGallery) {
-            baseAlpha = isActiveGallery
-              ? (0.50 + depthNorm * 0.32)
-              : (0.36 + depthNorm * 0.22);
-          } else {
-            baseAlpha = 0.48 + depthNorm * 0.40;
-          }
-
-          const zoneB = getZoneTint(appState, nCid);
-          const heatB = getHeatmapTint(appState, nCid, theme.isLight);
-          const optB = appState.showSolution && optimalSet.has(nCid);
-
-          let tubeRgb = eraRgb;
-          if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) {
-            tubeRgb = (zoneA && zoneA.focused) ? zoneA.rgb : zoneB.rgb;
-            baseAlpha = Math.max(baseAlpha, 0.85);
-          } else if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) {
-            tubeRgb = zoneA.rgb;
-            baseAlpha *= 0.25;
-          } else if ((zoneA && !zoneA.dimmed) || (zoneB && !zoneB.dimmed)) {
-            tubeRgb = (zoneA && !zoneA.dimmed) ? zoneA.rgb : zoneB.rgb;
-          } else if (heatA || heatB) {
-            tubeRgb = (heatA && heatB) ? blendRgb(heatA, heatB, 0.5) : (heatA || heatB);
-          } else if (optA && optB) {
-            tubeRgb = solRgb;
-            baseAlpha = Math.max(baseAlpha, 0.88);
-          }
-
-          const finalAlpha = clamp(baseAlpha * alphaScale, 0, 1);
-          const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
-          tubeSegments.push({
-            a: c.pt,
-            b: nPt,
-            camZ: midCamZ,
-            outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), finalAlpha * 0.72),
-            innerColor: rgbStr(coreRgb, finalAlpha),
-            outerWidth: outerW,
-            innerWidth: innerW,
-          });
-        }
+        const b = drawSliceTile(cells[i], 1.0);
+        if (b) hoveredBorders.push(b);
       }
-      drawCorridorTubes3D(ctx, tubeSegments);
+      for (let i = 0; i < hoveredBorders.length; i++) {
+        const b = hoveredBorders[i];
+        drawFloorTile3D(ctx, proj, b.x, b.y, b.z, null, b.stroke, b.lineWidth, -0.002);
+      }
+
+      // Pass 2: In 'walls' mode, raised walls across ALL closed edges of focusW
+      if (innerMode === 'walls') {
+        const wallFillRatio = theme.isLight ? 0.24 : 0.28;
+        const wallStrokeRatio = theme.isLight ? 0.68 : 0.62;
+        drawSliceWallStack(focusW, 0.48, wallFillRatio, wallStrokeRatio);
+      }
+
+      // Pass 3: Two-pass round-capped seamless 3D corridor tubes modulated by wireOpacity
+      if (wireOpacity > 0.005) {
+        const tubeSegments = [];
+        const outerW = isGallery ? 2.0 : 2.6;
+        const innerW = outerW * 0.55;
+        const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+        const coreDirs = [
+          [plane.uPosBit, 1, 0, 0],
+          [plane.vPosBit, 0, 1, 0],
+          [plane.wPosBit, 0, 0, 1],
+        ];
+        const zoneHighlightScale = clamp(wireOpacity / 0.5, 0, 1);
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          const zoneA = getZoneTint(appState, c.cid);
+          const heatA = getHeatmapTint(appState, c.cid, theme.isLight);
+          const optA = appState.showSolution && optimalSet.has(c.cid);
+
+          for (let k = 0; k < coreDirs.length; k++) {
+            const [bit, du, dv, dw] = coreDirs[k];
+            if ((c.mask & bit) !== 0) continue;
+            const nu = c.x + du, nv = c.y + dv, nw = c.z + dw;
+            if (nu >= dimU || nv >= dimV || nw >= dimW) continue;
+            const nIdx = idxUvw(nu, nv, nw);
+            const nCid = cellIdByUvw[nIdx];
+            const nPt = proj.projectCell(nu, nv, nw);
+            const midCamZ = (c.pt.camZ + nPt.camZ) * 0.5;
+            const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
+
+            const focusDim = (innerMode === 'walls' && c.z !== focusW && nw !== focusW) ? 0.68 : 1.0;
+            const baseVis = isGallery
+              ? (hasPlayer && !isActiveGallery ? Math.max(c.vis, 0.40) : Math.max(c.vis, 0.35))
+              : (hasPlayer ? Math.max(c.vis, 0.16) : Math.max(c.vis, 0.52));
+            const shapedVis = shapeWireVisibility(baseVis, wireOpacity, hasPlayer);
+            if (shapedVis <= 0.015) continue;
+
+            let baseAlpha = (0.44 + depthNorm * (isGallery ? 0.40 : 0.44)) * shapedVis * focusDim;
+
+            const zoneB = getZoneTint(appState, nCid);
+            const heatB = getHeatmapTint(appState, nCid, theme.isLight);
+            const optB = appState.showSolution && optimalSet.has(nCid);
+
+            let tubeRgb = dw !== 0 ? shaftRgb : defaultHorizRgb;
+            if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) {
+              tubeRgb = (zoneA && zoneA.focused) ? zoneA.rgb : zoneB.rgb;
+              baseAlpha = Math.max(baseAlpha, 0.85 * zoneHighlightScale);
+            } else if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) {
+              tubeRgb = zoneA.rgb;
+              baseAlpha *= 0.25;
+            } else if ((zoneA && !zoneA.dimmed) || (zoneB && !zoneB.dimmed)) {
+              tubeRgb = (zoneA && !zoneA.dimmed) ? zoneA.rgb : zoneB.rgb;
+            } else if (heatA || heatB) {
+              tubeRgb = (heatA && heatB) ? blendRgb(heatA, heatB, 0.5) : (heatA || heatB);
+            } else if (optA && optB) {
+              tubeRgb = emeraldRgb;
+              baseAlpha = Math.max(baseAlpha, 0.72 * zoneHighlightScale);
+            }
+
+            const finalAlpha = clamp(baseAlpha * alphaScale, 0, 1);
+            const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
+            tubeSegments.push({
+              a: c.pt,
+              b: nPt,
+              camZ: midCamZ,
+              outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), finalAlpha * 0.72),
+              innerColor: rgbStr(coreRgb, finalAlpha),
+              outerWidth: outerW,
+              innerWidth: innerW,
+            });
+          }
+        }
+        drawCorridorTubes3D(ctx, tubeSegments);
+      }
     }
 
     // Pass 4: Generation cubes (ONLY while generating, never finalized), shafts, portals, hit targets, entities
@@ -2640,7 +3348,7 @@
       const zoneTint = getZoneTint(appState, cid);
 
       // Generation cube pulse ONLY while actively generating (never STATE_FINALIZED === 6)
-      if (isGenerating && !ghostTintRgb && innerMode !== 'slice' && (isActive || isHighlight || (state >= 2 && state <= 5))) {
+      if (isGenerating && !ghostTintRgb && (isActive || isHighlight || (state >= 2 && state <= 5))) {
         const cubeRgb = isActive ? parseColorToRgb(theme.active)
           : isHighlight ? parseColorToRgb(theme.hyperFuture)
           : (zoneTint ? zoneTint.rgb : getStateRgb(theme, state));
@@ -2694,6 +3402,9 @@
         const fEnt = gCtx.fogEntityFactor(cid);
         const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
         const er = Math.max(4, proj.scale * proj.zoom * pt.persp * (isGallery ? 0.2 : 0.22));
+        if (gCtx.sealedSet && gCtx.sealedSet.has(cid) && fState > 0) {
+          drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, alphaScale * 0.78, theme.isLight);
+        }
         if (gCtx.chalkSet && gCtx.chalkSet.has(cid) && fState > 0) {
           drawChalkDiamond(ctx, pt.sx, pt.sy, er * 0.9, theme.isLight);
         }
@@ -2701,29 +3412,27 @@
           if (isPlayer) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
           if (cid === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
         }
-        if (isStart && !isPlayer && fState > 0) drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, alphaScale * 0.9 * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
-        if (gCtx.waystoneCells.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'waystone', {}, theme, alphaScale * fEnt);
-        if (hasPotion && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'potion', {}, theme, alphaScale * fEnt);
-        if (hasEnemy && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'enemy', { enemy: enemyByCell.get(cid) }, theme, alphaScale * fEnt);
-        if (isGoal) {
-          const [wx, wy, wz] = proj.cellCenterWorld(x, y, z);
+        const [wx, wy, wz] = proj.cellCenterWorld(x, y, z);
+        const playerActiveCube = Boolean(player && player.active);
+        const solPreviewCube = Boolean(appState.showSolution && optimalCells.length > 1);
+        const showStartCube = isStart && (playerActiveCube ? (((player.moves || 0) > 0 || solPreviewCube) && !isPlayer) : solPreviewCube);
+        const showGoalCube = isGoal && (playerActiveCube ? !player.goalHidden : solPreviewCube);
+        if (showStartCube && fState > 0) drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'start', {}, theme, (playerActiveCube ? alphaScale * 0.82 : alphaScale * 0.96) * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+        if (gCtx.waystoneCells.has(cid) && fEnt > 0.01) drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'waystone', {}, theme, alphaScale * fEnt);
+        if (hasPotion && fEnt > 0.01) drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'potion', {}, theme, alphaScale * fEnt);
+        if (hasEnemy && fEnt > 0.01) drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'enemy', { enemy: enemyByCell.get(cid) }, theme, alphaScale * fEnt);
+        if (showGoalCube) {
           const ga = alphaScale * (gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1);
-          if (gCtx.goalLocked) {
-            drawLockedOctahedron3D(ctx, proj, wx, wy, wz, 0.28, ga, theme.isLight);
-          } else {
-            drawBeaconHalo(ctx, pt, [251, 191, 36], er * 2.5, ga * 0.72);
-            drawOctahedron3D(ctx, proj, wx, wy, wz, 0.28, [251, 191, 36], ga, theme.isLight ? '#78350f' : '#fffbeb');
-          }
+          drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'goal', { locked: playerActiveCube && gCtx.goalLocked }, theme, ga);
         }
         if (gCtx.ghostCell === cid) {
-          drawEntityAtScreen(ctx, pt, er, 'ghost', {}, theme, alphaScale);
+          drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'ghost', {}, theme, alphaScale);
         }
         if (isPlayer) {
-          const [bx, by, bz] = proj.cellCenterWorld(x, y, z);
-          const pPt = bump
-            ? proj.projectWorld(bx + bump[plane.uAxis], by + bump[plane.vAxis], bz + bump[plane.wAxis] * proj.zSpread)
-            : pt;
-          drawEntityAtScreen(ctx, pPt, er * 1.15, 'player', { player }, theme, alphaScale);
+          const px = bump ? wx + bump[plane.uAxis] : wx;
+          const py = bump ? wy + bump[plane.vAxis] : wy;
+          const pz = bump ? wz + bump[plane.wAxis] * proj.zSpread : wz;
+          drawEntity3D(ctx, proj, px, py, pz, 1.0, 'player', { player }, theme, alphaScale);
         }
       }
     }
@@ -2757,28 +3466,51 @@
       }
     }
 
-    // BFS Optimal Solution spline within this hyperplane slice
-    if (appState.showSolution && optimalCells.length > 1) {
+    // Orange Breadcrumb Trail within this hyperplane slice
+    if (visitedOrder.length >= 2) {
+      const vo = visitedOrder;
       ctx.save();
-      const solRgb = parseColorToRgb(theme.active);
-      ctx.strokeStyle = rgbStr(solRgb, 0.92 * alphaScale);
-      ctx.lineWidth = isGallery ? 2.1 : 2.8;
-      ctx.lineJoin = 'round';
+      ctx.strokeStyle = `rgba(251, 146, 60, ${(0.82 * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.8, proj.scale * proj.zoom * 0.085);
       ctx.lineCap = 'round';
-      let drawing = false;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      for (let i = 0; i < optimalCells.length; i++) {
-        const c = cellToCoord(optimalCells[i], w, h, d);
-        const cv = [c.x, c.y, c.z, c.t];
-        if (cv[plane.hAxis] === sliceHVal) {
-          const p = proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
-          if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
-          else ctx.lineTo(p.sx, p.sy);
-        } else {
-          drawing = false;
-        }
+      for (let i = 1; i < vo.length; i++) {
+        const prev = vo[i - 1];
+        const cur = vo[i];
+        const a = cellToCoord(prev, w, h, d);
+        const b = cellToCoord(cur, w, h, d);
+        const av = [a.x, a.y, a.z, a.t];
+        const bv = [b.x, b.y, b.z, b.t];
+        if (av[plane.hAxis] !== sliceHVal || bv[plane.hAxis] !== sliceHVal) continue;
+        const manh = Math.abs(av[0] - bv[0]) + Math.abs(av[1] - bv[1]) + Math.abs(av[2] - bv[2]) + Math.abs(av[3] - bv[3]);
+        if (manh !== 1) continue;
+        const pa = proj.projectCell(av[plane.uAxis], av[plane.vAxis], av[plane.wAxis]);
+        const pb = proj.projectCell(bv[plane.uAxis], bv[plane.vAxis], bv[plane.wAxis]);
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
       }
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // BFS Optimal Solution spline within this hyperplane slice
+    if (appState.showSolution && optimalCells.length > 1) {
+      drawEmeraldSolutionSpline(ctx, () => {
+        let drawing = false;
+        for (let i = 0; i < optimalCells.length; i++) {
+          const c = cellToCoord(optimalCells[i], w, h, d);
+          const cv = [c.x, c.y, c.z, c.t];
+          if (cv[plane.hAxis] === sliceHVal) {
+            const p = proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
+            if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
+            else ctx.lineTo(p.sx, p.sy);
+          } else {
+            drawing = false;
+          }
+        }
+      }, isGallery ? 2.1 : 2.8, alphaScale, theme.isLight);
+      ctx.save();
 
       // Faint portal exit dots where solution jumps along h±1
       for (let i = 0; i < optimalCells.length - 1; i++) {
@@ -2806,7 +3538,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
 
@@ -2906,7 +3638,9 @@
     const solRgb = parseColorToRgb(theme.active);
 
     // Draw open corridor ribs across ALL 4 axes so portals visibly unfold into hallways
-    if (walls4d) {
+    const swapWireOpacity = getWireOpacity(vs);
+    if (walls4d && swapWireOpacity > 0.005) {
+      const wireScale = clamp(swapWireOpacity / 0.75, 0, 1.3);
       const dirs = [
         [WALL4_EAST,   1, 0, 0, 0, false],
         [WALL4_SOUTH,  0, 1, 0, 0, false],
@@ -2931,7 +3665,7 @@
             : (appState.showSolution && optimalSet.has(cid) && optimalSet.has(nid)) ? solRgb
             : isTime ? futureRgb
             : getEraRgb(t, sizeT, theme.isLight);
-          ctx.strokeStyle = rgbStr(col, clamp(edgeVis * (isTime ? 0.78 : 0.56), 0, 1));
+          ctx.strokeStyle = rgbStr(col, clamp(edgeVis * (isTime ? 0.78 : 0.56) * wireScale, 0, 1));
           ctx.lineWidth = isTime ? 2.0 : 1.45;
           ctx.beginPath();
           ctx.moveTo(pt.sx, pt.sy);
@@ -3121,11 +3855,19 @@
       optimalEdgeSet.add(a < b ? `${a}:${b}` : `${b}:${a}`);
     }
 
-    const topPad = 108;
-    const padX = Math.max(18, cssW * 0.035);
+    const isSS = Boolean(appState.screensaverActive);
+    const headerH = isSS ? 26 : 0;
+    const arcHeadroom = isSS ? Math.min(40, cssH * 0.065) : 0;
+    const topPad = isSS ? Math.max(20, cssH * 0.035) : 108;
+    const bottomPad = isSS ? Math.max(24, cssH * 0.04) : 36;
+    const padX = isSS ? Math.max(24, cssW * 0.035) : Math.max(18, cssW * 0.035);
     const slotW = (cssW - padX * 2) / Math.max(1, dimH);
-    const slotH = Math.max(120, cssH - topPad - 36);
-    const cy = topPad + 24 + (slotH - 24) * 0.54;
+    const slotTop = isSS ? (topPad + headerH + arcHeadroom) : (topPad + 24);
+    const slotH = Math.max(100, cssH - slotTop - bottomPad);
+    const cy = isSS ? (slotTop + slotH * 0.5) : (topPad + 24 + (cssH - topPad - 36 - 24) * 0.54);
+
+    const innerMode = normalizeInnerMode(vs.innerMode);
+    const spread = vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? (Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05) : 1.0);
 
     const projs = [];
     for (let hv = 0; hv < dimH; hv++) {
@@ -3133,7 +3875,12 @@
       const isAct = hv === curH;
       const proj = createProjector3D(cx, cy, slotW * 0.94, slotH, dimU, dimV, dimW, vs, {
         fitRatio: isAct ? 0.78 : 0.70,
-        zSpread: 1.0,
+        zSpread: spread,
+        screensaverFit: isSS,
+        innerMode,
+        availHalfW: slotW * 0.45,
+        availHalfH: slotH * 0.46,
+        scaleMult: isAct ? 1.0 : 0.90,
       });
       projs.push(proj);
     }
@@ -3153,7 +3900,7 @@
       if (hv === curH) continue;
       renderPlaneCube(ctx, projs[hv], plane, hv, appState, vs, theme, {
         alphaScale: 0.62,
-        innerMode: 'cutaway',
+        innerMode,
         isGallery: true,
         recordHits: true,
         hitPriority: -10,
@@ -3196,12 +3943,18 @@
               const pb = projs[hv + 1].projectCell(u, v, w3);
               const mx = (pa.sx + pb.sx) * 0.5;
               const arch = Math.min(48, Math.abs(pb.sx - pa.sx) * 0.28 + 14);
-              const my = Math.min(pa.sy, pb.sy) - arch;
+              let my = Math.min(pa.sy, pb.sy) - arch;
+              if (isSS) {
+                const minPeakY = topPad + headerH + 4;
+                const minMy = 2 * minPeakY - 0.5 * (pa.sy + pb.sy);
+                if (my < minMy) my = minMy;
+              }
 
-              const color = isOptimalEdge ? solRgb : (isLocalEdge ? futureRgb : bridgeRgb);
-              const alpha = isOptimalEdge ? 0.94 : (isLocalEdge ? 0.72 : (vs.showAllRifts ? 0.28 : 0.42));
+              const emeraldRgbG = theme.isLight ? [4, 120, 87] : [52, 211, 153];
+              const color = isOptimalEdge ? emeraldRgbG : (isLocalEdge ? futureRgb : bridgeRgb);
+              const alpha = isOptimalEdge ? 0.86 : (isLocalEdge ? 0.72 : (vs.showAllRifts ? 0.28 : 0.42));
               ctx.strokeStyle = rgbStr(color, alpha);
-              ctx.lineWidth = isOptimalEdge ? 2.4 : (isLocalEdge ? 1.8 : 1.0);
+              ctx.lineWidth = isOptimalEdge ? 2.1 : (isLocalEdge ? 1.8 : 1.0);
               ctx.beginPath();
               ctx.moveTo(pa.sx, pa.sy);
               ctx.quadraticCurveTo(mx, my, pb.sx, pb.sy);
@@ -3212,7 +3965,7 @@
                 const smy = 0.25 * pa.sy + 0.5 * my + 0.25 * pb.sy;
                 ctx.fillStyle = rgbStr(color, alpha);
                 ctx.beginPath();
-                ctx.arc(smx, smy, isOptimalEdge ? 3.2 : 2.2, 0, Math.PI * 2);
+                ctx.arc(smx, smy, isOptimalEdge ? 2.8 : 2.2, 0, Math.PI * 2);
                 ctx.fill();
               }
             }
@@ -3225,7 +3978,7 @@
     // Active slice on top at full clarity
     renderPlaneCube(ctx, projs[curH], plane, curH, appState, vs, theme, {
       alphaScale: 1.0,
-      innerMode: 'cutaway',
+      innerMode,
       isGallery: true,
       recordHits: true,
       hitPriority: 10,
@@ -3309,7 +4062,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
@@ -3323,7 +4076,7 @@
     vs.planeBasis = (vs.planeSwapProgress < 1.0 && fromPlaneObj.id !== curPlane.id)
       ? interpolateBasis4D(fromPlaneObj.basis, curPlane.basis, easeInOutCubic(vs.planeSwapProgress))
       : curPlane.basis;
-    const proj = createProjector4D(cssW, cssH, w, h, d, sizeT, vs);
+    const proj = createProjector4D(cssW, cssH, w, h, d, sizeT, vs, { screensaverFit: Boolean(appState.screensaverActive) });
     vs.planeBasis = null;
     drawTesseractWireframe(ctx, proj, theme);
 
@@ -3352,8 +4105,15 @@
     }
 
     // 1. Open corridor edges (sorted roughly by average camZ)
-    if (walls4d) {
+    const wireOpacity = getWireOpacity(vs);
+    if (walls4d && wireOpacity > 0.005) {
       const edges = [];
+      const localScale = clamp(wireOpacity / 0.60, 0, 1);
+      const xrayMix = smoothstep((wireOpacity - 0.60) / 0.40);
+      const noFocusScale = wireOpacity <= 0.75
+        ? (wireOpacity / 0.75)
+        : lerp(1.0, 1.45, (wireOpacity - 0.75) / 0.25);
+
       for (let i = 0; i < items.length; i++) {
         const { cid, x, y, z, t, pt } = items[i];
         const mask = walls4d[cid];
@@ -3377,15 +4137,20 @@
             const da = focus4D.has(cid);
             const db = focus4D.has(nid);
             const vis = visitedSet.has(cid) || visitedSet.has(nid);
-            if (da || db || vis) alpha = isTemporal ? 0.85 : 0.56;
+            const fullAlpha = isTemporal ? 0.85 : 0.56;
+            if (da || db || vis) alpha = fullAlpha;
             else alpha = isTemporal ? 0.22 : 0.10;
-          } else if (t === activeT || nt === activeT) {
-            alpha = isTemporal ? 0.68 : 0.42;
+            alpha = localScale * lerp(alpha, Math.max(alpha, fullAlpha), xrayMix);
+          } else {
+            if (t === activeT || nt === activeT) {
+              alpha = isTemporal ? 0.68 : 0.42;
+            }
+            alpha = clamp(alpha * noFocusScale, 0, 0.96);
           }
 
           const zoneB = getZoneTint(appState, nid);
           if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) alpha *= 0.25;
-          else if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) alpha = Math.max(alpha, 0.78);
+          else if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) alpha = Math.max(alpha, 0.78 * clamp(wireOpacity / 0.5, 0, 1));
 
           edges.push({
             a: pt, b: npt,
@@ -3400,12 +4165,21 @@
         }
       }
       edges.sort((p, q) => p.camZ - q.camZ);
+      const autoLod4D = total >= 120;
+      const minEZ = autoLod4D && edges.length > 0 ? edges[0].camZ : 0;
+      const maxEZ = autoLod4D && edges.length > 0 ? edges[edges.length - 1].camZ : 1;
+      const spanEZ = Math.max(0.01, maxEZ - minEZ);
 
       ctx.save();
       for (let i = 0; i < edges.length; i++) {
         const e = edges[i];
-        if (e.alpha <= 0.03) continue;
-        ctx.strokeStyle = rgbStr(e.color, e.alpha);
+        let a = e.alpha;
+        if (autoLod4D) {
+          const df = clamp((e.camZ - minEZ) / spanEZ, 0, 1);
+          a *= lerp(0.36, 1.0, smoothstep(df / 0.58));
+        }
+        if (a <= 0.03) continue;
+        ctx.strokeStyle = rgbStr(e.color, a);
         ctx.lineWidth = e.width;
         ctx.beginPath();
         ctx.moveTo(e.a.sx, e.a.sy);
@@ -3423,8 +4197,8 @@
       const { cid, x, y, z, t, pt } = items[i];
       const state = cellStates ? cellStates[cid] : 0;
       const isPlayer = cid === playerCell;
-      const isGoal = cid === goalCell;
-      const isStart = cid === startCell;
+      const isGoal = Boolean(player && player.active && !player.goalHidden) && cid === goalCell;
+      const isStart = Boolean(player && player.active && (player.moves || 0) > 0 && cid !== playerCell) && cid === startCell;
       const isActive = cid === activeCell;
       const isHighlight = highlightSet.has(cid);
       const isVisited = visitedSet.has(cid);
@@ -3503,16 +4277,26 @@
       const fEnt = gCtx.fogEntityFactor(cid);
       const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.005);
       const er = Math.max(4.5, baseR * 1.25);
+      if (gCtx.sealedSet && gCtx.sealedSet.has(cid) && fState > 0) drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, 0.78, theme.isLight);
       if (gCtx.chalkSet && gCtx.chalkSet.has(cid) && fState > 0) drawChalkDiamond(ctx, pt.sx, pt.sy, er * 0.9, theme.isLight);
       if (gCtx.echoHint) {
-        if (isPlayer) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
+        if (isPlayer) {
+          drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
+          if (pts[gCtx.echoHint.nextCell]) drawEchoRiftChevron(ctx, pt, pts[gCtx.echoHint.nextCell], er * 1.25, pulse, theme.isLight);
+        }
         if (cid === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
       }
-      if (isStart && !isPlayer && fState > 0) drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, 0.9 * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+      const playerActiveT = Boolean(player && player.active);
+      const solPreviewT = Boolean(appState.showSolution && optimalCells.length > 1);
+      if ((playerActiveT ? (((player.moves || 0) > 0 || solPreviewT) && !isPlayer) : solPreviewT) && cid === startCell && fState > 0) {
+        drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, (playerActiveT ? 0.82 : 0.96) * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+      }
       if (gCtx.waystoneCells.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'waystone', {}, theme, fEnt);
       if (hasPotion && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'potion', {}, theme, fEnt);
       if (hasEnemy && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'enemy', { enemy: enemyByCell.get(cid) }, theme, fEnt);
-      if (isGoal) drawEntityAtScreen(ctx, pt, er * 1.15, 'goal', { locked: gCtx.goalLocked }, theme, gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1.0);
+      if ((playerActiveT ? !player.goalHidden : solPreviewT) && cid === goalCell) {
+        drawEntityAtScreen(ctx, pt, er * 1.15, 'goal', { locked: playerActiveT && gCtx.goalLocked }, theme, gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1.0);
+      }
       if (gCtx.ghostCell === cid) drawEntityAtScreen(ctx, pt, er, 'ghost', {}, theme, 1.0);
       if (isPlayer) {
         const [bx, by, bz, bt] = proj.cellCenterWorld4D(x, y, z, t);
@@ -3523,7 +4307,12 @@
       }
     }
 
-    // 3b. Route comparison optimal tour (emerald, dashed)
+    // 3b. 4D Time-Ribbon (last 12 visitedCells across T layers)
+    if (visitedOrder.length >= 2) {
+      drawTimeRibbon4D(ctx, visitedOrder, (cid) => pts[cid], theme.isLight);
+    }
+
+    // 3c. Route comparison optimal tour (emerald, dashed)
     {
       const gCtxR = getGamificationCtx(appState);
       if (gCtxR.compareRouteCells) {
@@ -3549,20 +4338,15 @@
 
     // 3. 4D BFS Optimal Solution spline
     if (appState.showSolution && optimalCells.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = rgbStr(solRgb, 0.95);
-      ctx.lineWidth = 2.6;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      for (let i = 0; i < optimalCells.length; i++) {
-        const p = pts[optimalCells[i]];
-        if (!p) continue;
-        if (i === 0) ctx.moveTo(p.sx, p.sy);
-        else ctx.lineTo(p.sx, p.sy);
-      }
-      ctx.stroke();
-      ctx.restore();
+      drawEmeraldSolutionSpline(ctx, () => {
+        let started = false;
+        for (let i = 0; i < optimalCells.length; i++) {
+          const p = pts[optimalCells[i]];
+          if (!p) continue;
+          if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+          else ctx.lineTo(p.sx, p.sy);
+        }
+      }, 2.6, 1.0, theme.isLight);
     }
 
     // HUD labels (bottom-left stacked cleanly to clear floating #hyper4d-toolbar)
@@ -3621,19 +4405,27 @@
     const midPulse = Math.sin(f * Math.PI);
 
     const innerMode = normalizeInnerMode(vs.innerMode);
+    const wireOpacity = getWireOpacity(vs);
     const focusW = clamp((vs.sliceW != null ? vs.sliceW : vs.sliceZ) || 0, 0, Math.max(0, dimW - 1));
-    const spread = (vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? 2.05 : 1.0));
+    const spread = (vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? (Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05) : 1.0));
 
     const walls4d = appState.walls4d;
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
+    const hasPlayer = playerCell >= 0;
     const { startCell, goalCell } = getStartGoal(appState, total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
 
     // Slightly elevated center to leave crisp clearance for bottom #hyper4d-morph-bar
-    const proj = createProjector3D(cssW * 0.5, cssH * 0.48, cssW, cssH, dimU, dimV, dimW, vs, { fitRatio: 0.62, zSpread: spread });
+    const isSS = Boolean(appState.screensaverActive);
+    const proj = createProjector3D(cssW * 0.5, isSS ? cssH * 0.5 : cssH * 0.48, cssW, cssH, dimU, dimV, dimW, vs, {
+      fitRatio: 0.62,
+      zSpread: spread,
+      screensaverFit: isSS,
+      innerMode,
+    });
 
     const eraRgb0 = getEraRgb(h0, dimH, theme.isLight);
     const eraRgb1 = getEraRgb(h1, dimH, theme.isLight);
@@ -3645,6 +4437,11 @@
     const pastRgb = parseColorToRgb(theme.hyperPast);
     const solRgb = parseColorToRgb(theme.active);
     const shaftRgb = parseColorToRgb(theme.cubeShaftUp);
+    const outlineRgb = parseColorToRgb(theme.cubeCorridorOutline);
+    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, 0.48);
+    const frameRgb = parseColorToRgb(theme.cubeFrame);
+    const textRgb = parseColorToRgb(theme.cubeText);
+    const emeraldRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
 
     // Optional live h+-1 spectral ghost overlay or peekH overlay
     const peek = vs.peekH != null ? vs.peekH : vs.peekT;
@@ -3688,7 +4485,7 @@
       }
     }
 
-    drawBoundingCube3D(ctx, proj, theme, 1.0, rgbStr(eraRgb, 0.72));
+    drawBoundingCube3D(ctx, proj, theme, 1.0, null);
 
     const bfsFocus = playerCell >= 0
       ? computeBfsDistances4D(walls4d, w, h, d, sizeT, playerCell, 5)
@@ -3780,20 +4577,33 @@
         tileAlpha = vis * 0.28 * alphaMult;
         hasHighlight = true;
       } else if (visitedSet.has(cid0) || visitedSet.has(cid1)) {
-        tileRgb = blendRgb(eraRgb, solRgb, 0.32);
-        tileAlpha = vis * 0.22 * alphaMult;
-        hasHighlight = true;
-      } else if (appState.showSolution && (optimalSet.has(cid0) || optimalSet.has(cid1))) {
-        tileRgb = solRgb;
+        tileRgb = [251, 146, 60];
         tileAlpha = vis * 0.24 * alphaMult;
         hasHighlight = true;
-      } else if (cid0 === playerCell || cid1 === playerCell || cid0 === goalCell || cid1 === goalCell) {
-        tileRgb = (cid0 === goalCell || cid1 === goalCell) ? [251, 191, 36] : solRgb;
+      } else if (appState.showSolution && (optimalSet.has(cid0) || optimalSet.has(cid1))) {
+        tileRgb = emeraldRgb;
+        tileAlpha = vis * 0.15 * alphaMult;
+        hasHighlight = true;
+      } else if (cid0 === playerCell || cid1 === playerCell || (Boolean(player && player.active && !player.goalHidden) && (cid0 === goalCell || cid1 === goalCell))) {
+        tileRgb = (Boolean(player && player.active && !player.goalHidden) && (cid0 === goalCell || cid1 === goalCell)) ? [251, 191, 36] : solRgb;
         tileAlpha = vis * 0.22 * alphaMult;
         hasHighlight = true;
       }
 
       const isHovered = vs.hoverTargetCell === cidR;
+      if (innerMode === 'nowalls') {
+        if (isHovered) {
+          ctx.save();
+          ctx.strokeStyle = rgbStr(solRgb, 0.85);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(it.pt.sx, it.pt.sy, Math.max(6, proj.scale * proj.zoom * it.pt.persp * 0.24), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        return null;
+      }
+
       if (hasHighlight || isHovered) {
         drawFloorTile3D(ctx, proj, u, v, w3, rgbStr(tileRgb, tileAlpha), null, 0, -0.006);
       }
@@ -3836,6 +4646,7 @@
 
         const segVis = Math.max(inA ? visByUvw[iA] : 0, inB ? visByUvw[iB] : 0);
         if (segVis <= 0.03) return null;
+        const wallVis = innerMode === 'walls' ? Math.max(segVis, hasPlayer ? 0.55 : 0.85) : segVis;
 
         let tint = wallPaneRgb;
         let edge = wallRgb;
@@ -3847,12 +4658,12 @@
           edge = blendRgb(wallRgb, pastRgb, 0.55 * midPulse);
         }
 
-        const visBucket = Math.round(segVis * 8);
+        const visBucket = Math.round(wallVis * 8);
         return {
           height: wh,
           key: `m:${closed0}:${closed1}:${visBucket}:${whMax}`,
-          fill: rgbStr(tint, segVis * fillRatio),
-          stroke: rgbStr(edge, segVis * strokeRatio),
+          fill: rgbStr(tint, wallVis * fillRatio),
+          stroke: rgbStr(edge, wallVis * strokeRatio),
           lineWidth: 0.85,
         };
       });
@@ -3863,6 +4674,7 @@
       ctx.save();
       ctx.lineCap = 'round';
       for (let w3 = 0; w3 < dimW - 1; w3++) {
+        const isActivePair = (w3 === focusW || w3 + 1 === focusW);
         for (let v = 0; v < dimV; v++) {
           for (let u = 0; u < dimU; u++) {
             const ii = idxUvw(u, v, w3);
@@ -3873,39 +4685,15 @@
             if (!o0 && !o1) continue;
             const p0 = proj.projectCell(u, v, w3);
             const p1 = proj.projectCell(u, v, w3 + 1);
-            const vis = Math.max(visByUvw[ii], 0.35);
             if (o0 && o1) {
-              ctx.strokeStyle = rgbStr(shaftRgb, clamp(vis * 0.72, 0.18, 0.85));
-              ctx.lineWidth = 2.6;
-              ctx.beginPath();
-              ctx.moveTo(p0.sx, p0.sy);
-              ctx.lineTo(p1.sx, p1.sy);
-              ctx.stroke();
-              ctx.strokeStyle = rgbStr(theme.isLight ? [255, 252, 245] : [255, 255, 255], clamp(vis * 0.45, 0.12, 0.55));
-              ctx.lineWidth = 1.0;
-              ctx.beginPath();
-              ctx.moveTo(p0.sx, p0.sy);
-              ctx.lineTo(p1.sx, p1.sy);
-              ctx.stroke();
+              drawExplodedShaftBeam3D(ctx, p0, p1, shaftRgb, isActivePair, 1.0, false, theme.isLight);
             } else if (!o0 && o1) {
-              const ex = lerp(p0.sx, p1.sx, s);
-              const ey = lerp(p0.sy, p1.sy, s);
-              ctx.strokeStyle = rgbStr(blendRgb(eraRgb1, futureRgb, 0.55), clamp(s * vis * 0.92, 0, 1));
-              ctx.lineWidth = 2.4;
-              ctx.beginPath();
-              ctx.moveTo(p0.sx, p0.sy);
-              ctx.lineTo(ex, ey);
-              ctx.stroke();
+              const endPt = { sx: lerp(p0.sx, p1.sx, s), sy: lerp(p0.sy, p1.sy, s) };
+              drawExplodedShaftBeam3D(ctx, p0, endPt, blendRgb(shaftRgb, futureRgb, 0.55), isActivePair, s, false, theme.isLight, 0.86);
             } else {
               const rem = 1 - s;
-              const ex = lerp(p0.sx, p1.sx, rem);
-              const ey = lerp(p0.sy, p1.sy, rem);
-              ctx.strokeStyle = rgbStr(blendRgb(eraRgb0, pastRgb, 0.55), clamp(rem * vis * 0.92, 0, 1));
-              ctx.lineWidth = 2.4;
-              ctx.beginPath();
-              ctx.moveTo(p0.sx, p0.sy);
-              ctx.lineTo(ex, ey);
-              ctx.stroke();
+              const endPt = { sx: lerp(p0.sx, p1.sx, rem), sy: lerp(p0.sy, p1.sy, rem) };
+              drawExplodedShaftBeam3D(ctx, p0, endPt, blendRgb(shaftRgb, pastRgb, 0.55), isActivePair, rem, false, theme.isLight, 0.86);
             }
           }
         }
@@ -3926,7 +4714,7 @@
         drawLayerFloorPlate3D(
           ctx, proj, w3,
           rgbStr(floorRgb, isActiveStack ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13)),
-          isActiveStack ? rgbStr(solRgb, 0.78) : rgbStr(eraRgb, 0.28),
+          isActiveStack ? rgbStr(solRgb, 0.78) : rgbStr(frameRgb, 0.32),
           isActiveStack ? 1.4 : 0.75
         );
 
@@ -3936,7 +4724,7 @@
         ctx.font = `${isActiveStack ? '700' : '600'} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96) : rgbStr(eraRgb, 0.72);
+        ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96) : rgbStr(textRgb, 0.65);
         ctx.fillText(`${plane.wName}${w3}`, lblPt.sx, lblPt.sy);
         ctx.restore();
 
@@ -3954,9 +4742,9 @@
 
         // Morphing raised walls on EVERY stack
         if (isActiveStack) {
-          drawMorphWallStack(w3, 0.42, 0.42, 0.78);
+          drawMorphWallStack(w3, 0.42, 0.32, 0.70);
         } else {
-          drawMorphWallStack(w3, 0.36, 0.24, 0.54);
+          drawMorphWallStack(w3, 0.36, 0.18, 0.46);
         }
       }
     } else {
@@ -3964,8 +4752,8 @@
       if (innerMode === 'walls') {
         drawLayerFloorPlate3D(
           ctx, proj, focusW,
-          rgbStr(floorRgb, theme.isLight ? 0.28 : 0.22),
-          rgbStr(eraRgb, 0.62),
+          rgbStr(floorRgb, lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity)),
+          rgbStr(frameRgb, 0.72),
           1.15
         );
       }
@@ -3983,129 +4771,137 @@
 
       // Pass 2: In 'walls' mode, morphing raised walls across ALL closed edges of focusW
       if (innerMode === 'walls') {
-        const wallFillRatio = theme.isLight ? 0.28 : 0.36;
-        const wallStrokeRatio = theme.isLight ? 0.76 : 0.68;
+        const wallFillRatio = theme.isLight ? 0.24 : 0.28;
+        const wallStrokeRatio = theme.isLight ? 0.68 : 0.62;
         drawMorphWallStack(focusW, 0.48, wallFillRatio, wallStrokeRatio);
       }
 
       // Pass 3: Two-pass round-capped static corridors + smooth emerging/retracting tendrils
-      const staticTubes = [];
-      const tendrilTubes = [];
-      const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
-      const outerW = 2.6;
-      const innerW = outerW * 0.55;
-      const rDefs = [
-        [plane.uPosBit, 1, 0, 0],
-        [plane.vPosBit, 0, 1, 0],
-        [plane.wPosBit, 0, 0, 1],
-      ];
+      if (wireOpacity > 0.005) {
+        const staticTubes = [];
+        const tendrilTubes = [];
+        const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+        const outerW = 2.6;
+        const innerW = outerW * 0.55;
+        const zoneHighlightScale = clamp(wireOpacity / 0.5, 0, 1);
+        const rDefs = [
+          [plane.uPosBit, 1, 0, 0],
+          [plane.vPosBit, 0, 1, 0],
+          [plane.wPosBit, 0, 0, 1],
+        ];
 
-      for (let i = 0; i < items.length; i++) {
-        const { u, v, w3, cid0, cid1, pt, vis } = items[i];
-        if (vis <= 0.04) continue;
-        const mask0 = walls4d ? walls4d[cid0] : 255;
-        const mask1 = walls4d ? walls4d[cid1] : 255;
-        const z0A = getZoneTint(appState, cid0);
-        const z1A = getZoneTint(appState, cid1);
-        const ht0A = getHeatmapTint(appState, cid0, theme.isLight);
-        const ht1A = getHeatmapTint(appState, cid1, theme.isLight);
+        for (let i = 0; i < items.length; i++) {
+          const { u, v, w3, cid0, cid1, pt, vis } = items[i];
+          if (vis <= 0.04) continue;
+          const mask0 = walls4d ? walls4d[cid0] : 255;
+          const mask1 = walls4d ? walls4d[cid1] : 255;
+          const z0A = getZoneTint(appState, cid0);
+          const z1A = getZoneTint(appState, cid1);
+          const ht0A = getHeatmapTint(appState, cid0, theme.isLight);
+          const ht1A = getHeatmapTint(appState, cid1, theme.isLight);
 
-        for (let k = 0; k < rDefs.length; k++) {
-          const [bit, du, dv, dw] = rDefs[k];
-          const nu = u + du, nv = v + dv, nw = w3 + dw;
-          if (nu >= dimU || nv >= dimV || nw >= dimW) continue;
-          const nIdx = idxUvw(nu, nv, nw);
-          const nCid0 = cell0ByUvw[nIdx];
-          const nCid1 = cell1ByUvw[nIdx];
-          const o0 = (mask0 & bit) === 0;
-          const o1 = (mask1 & bit) === 0;
-          if (!o0 && !o1) continue;
+          for (let k = 0; k < rDefs.length; k++) {
+            const [bit, du, dv, dw] = rDefs[k];
+            const nu = u + du, nv = v + dv, nw = w3 + dw;
+            if (nu >= dimU || nv >= dimV || nw >= dimW) continue;
+            const nIdx = idxUvw(nu, nv, nw);
+            const nCid0 = cell0ByUvw[nIdx];
+            const nCid1 = cell1ByUvw[nIdx];
+            const o0 = (mask0 & bit) === 0;
+            const o1 = (mask1 & bit) === 0;
+            if (!o0 && !o1) continue;
 
-          const p1 = proj.projectCell(nu, nv, nw);
-          const midCamZ = (pt.camZ + p1.camZ) * 0.5;
-          const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
-          const focusDim = (innerMode === 'walls' && w3 !== focusW && nw !== focusW) ? 0.68 : 1.0;
-          const baseAlpha = clamp((0.46 + depthNorm * 0.38) * Math.max(vis, 0.35) * focusDim, 0, 1);
+            const p1 = proj.projectCell(nu, nv, nw);
+            const midCamZ = (pt.camZ + p1.camZ) * 0.5;
+            const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
+            const focusDim = (innerMode === 'walls' && w3 !== focusW && nw !== focusW) ? 0.68 : 1.0;
+            const baseVis = hasPlayer ? Math.max(vis, 0.16) : Math.max(vis, 0.52);
+            const shapedVis = shapeWireVisibility(baseVis, wireOpacity, hasPlayer);
+            if (shapedVis <= 0.015) continue;
+            const baseAlpha = clamp((0.44 + depthNorm * 0.44) * shapedVis * focusDim, 0, 1);
 
-          let tubeRgb = eraRgb;
-          let alphaAdj = baseAlpha;
-          const z0B = getZoneTint(appState, nCid0);
-          const z1B = getZoneTint(appState, nCid1);
-          const ht0B = getHeatmapTint(appState, nCid0, theme.isLight);
-          const ht1B = getHeatmapTint(appState, nCid1, theme.isLight);
+            let tubeRgb = dw !== 0 ? shaftRgb : defaultHorizRgb;
+            let alphaAdj = baseAlpha;
+            const z0B = getZoneTint(appState, nCid0);
+            const z1B = getZoneTint(appState, nCid1);
+            const ht0B = getHeatmapTint(appState, nCid0, theme.isLight);
+            const ht1B = getHeatmapTint(appState, nCid1, theme.isLight);
 
-          const focA = (z0A && z0A.focused) ? z0A.rgb : ((z1A && z1A.focused) ? z1A.rgb : null);
-          const focB = (z0B && z0B.focused) ? z0B.rgb : ((z1B && z1B.focused) ? z1B.rgb : null);
-          if (focA || focB) {
-            tubeRgb = focA || focB;
-            alphaAdj = Math.max(alphaAdj, 0.85);
-          } else if (z0A && z0B && z0A.dimmed && z0B.dimmed && z1A && z1B && z1A.dimmed && z1B.dimmed) {
-            tubeRgb = z0A.rgb;
-            alphaAdj *= 0.25;
-          } else if ((z0A && !z0A.dimmed) || (z1A && !z1A.dimmed)) {
-            const c0 = (z0A && !z0A.dimmed) ? z0A.rgb : eraRgb;
-            const c1 = (z1A && !z1A.dimmed) ? z1A.rgb : eraRgb;
-            tubeRgb = blendRgb(c0, c1, s);
-          } else if (ht0A || ht1A || ht0B || ht1B) {
-            const h0c = (ht0A && ht0B) ? blendRgb(ht0A, ht0B, 0.5) : (ht0A || ht0B || eraRgb);
-            const h1c = (ht1A && ht1B) ? blendRgb(ht1A, ht1B, 0.5) : (ht1A || ht1B || eraRgb);
-            tubeRgb = blendRgb(h0c, h1c, s);
-          }
+            const focA = (z0A && z0A.focused) ? z0A.rgb : ((z1A && z1A.focused) ? z1A.rgb : null);
+            const focB = (z0B && z0B.focused) ? z0B.rgb : ((z1B && z1B.focused) ? z1B.rgb : null);
+            if (focA || focB) {
+              tubeRgb = focA || focB;
+              alphaAdj = Math.max(alphaAdj, 0.85 * zoneHighlightScale);
+            } else if (z0A && z0B && z0A.dimmed && z0B.dimmed && z1A && z1B && z1A.dimmed && z1B.dimmed) {
+              tubeRgb = z0A.rgb;
+              alphaAdj *= 0.25;
+            } else if ((z0A && !z0A.dimmed) || (z1A && !z1A.dimmed)) {
+              const c0 = (z0A && !z0A.dimmed) ? z0A.rgb : eraRgb;
+              const c1 = (z1A && !z1A.dimmed) ? z1A.rgb : eraRgb;
+              tubeRgb = blendRgb(c0, c1, s);
+            } else if (ht0A || ht1A || ht0B || ht1B) {
+              const h0c = (ht0A && ht0B) ? blendRgb(ht0A, ht0B, 0.5) : (ht0A || ht0B || eraRgb);
+              const h1c = (ht1A && ht1B) ? blendRgb(ht1A, ht1B, 0.5) : (ht1A || ht1B || eraRgb);
+              tubeRgb = blendRgb(h0c, h1c, s);
+            }
 
-          if (o0 && o1) {
-            const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
-            staticTubes.push({
-              a: pt,
-              b: p1,
-              camZ: midCamZ,
-              outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), alphaAdj * 0.72),
-              innerColor: rgbStr(coreRgb, alphaAdj),
-              outerWidth: outerW,
-              innerWidth: innerW,
-            });
-          } else if (!o0 && o1) {
-            // Emerging in Future
-            const endPt = { sx: lerp(pt.sx, p1.sx, s), sy: lerp(pt.sy, p1.sy, s) };
-            const col = blendRgb(eraRgb1, futureRgb, 0.45);
-            tendrilTubes.push({
-              a: pt,
-              b: endPt,
-              camZ: midCamZ,
-              color: rgbStr(col, clamp(s * vis * 0.9 * focusDim, 0, 1)),
-              width: 2.0,
-            });
-          } else {
-            // Retracting from Past
-            const rem = 1 - s;
-            const endPt = { sx: lerp(pt.sx, p1.sx, rem), sy: lerp(pt.sy, p1.sy, rem) };
-            const col = blendRgb(eraRgb0, pastRgb, 0.45);
-            tendrilTubes.push({
-              a: pt,
-              b: endPt,
-              camZ: midCamZ,
-              color: rgbStr(col, clamp(rem * vis * 0.9 * focusDim, 0, 1)),
-              width: 2.0,
-            });
+            if (o0 && o1) {
+              const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
+              staticTubes.push({
+                a: pt,
+                b: p1,
+                camZ: midCamZ,
+                outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), alphaAdj * 0.72),
+                innerColor: rgbStr(coreRgb, alphaAdj),
+                outerWidth: outerW,
+                innerWidth: innerW,
+              });
+            } else if (!o0 && o1) {
+              // Emerging in Future
+              const endPt = { sx: lerp(pt.sx, p1.sx, s), sy: lerp(pt.sy, p1.sy, s) };
+              const col = blendRgb(eraRgb1, futureRgb, 0.45);
+              const tVis = shapeWireVisibility(hasPlayer ? Math.max(vis, 0.25) : 0.78, wireOpacity, hasPlayer);
+              tendrilTubes.push({
+                a: pt,
+                b: endPt,
+                camZ: midCamZ,
+                color: rgbStr(col, clamp(s * tVis * 0.9 * focusDim, 0, 1)),
+                width: 2.0,
+              });
+            } else {
+              // Retracting from Past
+              const rem = 1 - s;
+              const endPt = { sx: lerp(pt.sx, p1.sx, rem), sy: lerp(pt.sy, p1.sy, rem) };
+              const col = blendRgb(eraRgb0, pastRgb, 0.45);
+              const tVis = shapeWireVisibility(hasPlayer ? Math.max(vis, 0.25) : 0.78, wireOpacity, hasPlayer);
+              tendrilTubes.push({
+                a: pt,
+                b: endPt,
+                camZ: midCamZ,
+                color: rgbStr(col, clamp(rem * tVis * 0.9 * focusDim, 0, 1)),
+                width: 2.0,
+              });
+            }
           }
         }
-      }
 
-      drawCorridorTubes3D(ctx, staticTubes);
-      if (tendrilTubes.length > 0) {
-        tendrilTubes.sort((a, b) => a.camZ - b.camZ);
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        for (let i = 0; i < tendrilTubes.length; i++) {
-          const t = tendrilTubes[i];
-          ctx.strokeStyle = t.color;
-          ctx.lineWidth = t.width;
-          ctx.beginPath();
-          ctx.moveTo(t.a.sx, t.a.sy);
-          ctx.lineTo(t.b.sx, t.b.sy);
-          ctx.stroke();
+        drawCorridorTubes3D(ctx, staticTubes);
+        if (tendrilTubes.length > 0) {
+          tendrilTubes.sort((a, b) => a.camZ - b.camZ);
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (let i = 0; i < tendrilTubes.length; i++) {
+            const t = tendrilTubes[i];
+            ctx.strokeStyle = t.color;
+            ctx.lineWidth = t.width;
+            ctx.beginPath();
+            ctx.moveTo(t.a.sx, t.a.sy);
+            ctx.lineTo(t.b.sx, t.b.sy);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
@@ -4144,10 +4940,10 @@
 
       // Morphing entities (fade smoothly in/out when transitioning between slices)
       const er = Math.max(4, proj.scale * proj.zoom * pt.persp * 0.22);
-      const drawMorphEntity = (present0, present1, kind, info, extraScale) => {
+      const drawMorphEntity = (present0, present1, kind, info) => {
         const a = (present0 ? (1 - s) : 0) + (present1 ? s : 0);
         if (a <= 0.03) return;
-        drawEntityAtScreen(ctx, pt, er * (0.72 + 0.28 * a) * (extraScale || 1), kind, info, theme, clamp(a, 0, 1));
+        drawEntity3D(ctx, proj, wx, wy, wz, 1.0, kind, info, theme, clamp(a, 0, 1));
       };
 
       const fStateR = gCtx.fogState(cidR);
@@ -4160,7 +4956,14 @@
         if (cid0 === gCtx.echoHint.nextCell || cid1 === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
       }
 
-      drawMorphEntity(cid0 === startCell && cid0 !== playerCell && gCtx.fogState(cid0) > 0, cid1 === startCell && cid1 !== playerCell && gCtx.fogState(cid1) > 0, 'start', {});
+      const playerActiveM = Boolean(player && player.active);
+      const solPreviewM = Boolean(appState.showSolution && optimalCells.length > 1);
+      if (gCtx.sealedSet && ((gCtx.sealedSet.has(cid0) && (1 - s) > 0.2) || (gCtx.sealedSet.has(cid1) && s > 0.2)) && fStateR > 0) {
+        drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, 0.78, theme.isLight);
+      }
+      const mStart0 = cid0 === startCell && gCtx.fogState(cid0) > 0 && (playerActiveM ? (((player.moves || 0) > 0 || solPreviewM) && cid0 !== playerCell) : solPreviewM);
+      const mStart1 = cid1 === startCell && gCtx.fogState(cid1) > 0 && (playerActiveM ? (((player.moves || 0) > 0 || solPreviewM) && cid1 !== playerCell) : solPreviewM);
+      drawMorphEntity(mStart0, mStart1, 'start', {});
       if (fEntR > 0.01) {
         drawMorphEntity(gCtx.waystoneCells.has(cid0), gCtx.waystoneCells.has(cid1), 'waystone', {});
         drawMorphEntity(potionCells.has(cid0), potionCells.has(cid1), 'potion', {});
@@ -4168,25 +4971,23 @@
         const e1 = enemyByCell.get(cid1);
         if (e0 || e1) drawMorphEntity(Boolean(e0), Boolean(e1), 'enemy', { enemy: (s < 0.5 ? e0 : e1) || e0 || e1 });
       }
-      const gA = (cid0 === goalCell ? (1 - s) : 0) + (cid1 === goalCell ? s : 0);
+      const gA = (playerActiveM ? !player.goalHidden : solPreviewM) ? ((cid0 === goalCell ? (1 - s) : 0) + (cid1 === goalCell ? s : 0)) : 0;
       if (gA > 0.03) {
         const ga = gA * (gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cidR)) : 1);
-        if (gCtx.goalLocked) {
-          drawLockedOctahedron3D(ctx, proj, wx, wy, wz, 0.28 * (0.75 + 0.25 * gA), ga, theme.isLight);
-        } else {
-          drawBeaconHalo(ctx, pt, [251, 191, 36], er * 2.5, ga * 0.72);
-          drawOctahedron3D(ctx, proj, wx, wy, wz, 0.28 * (0.75 + 0.25 * gA), [251, 191, 36], ga, theme.isLight ? '#78350f' : '#fffbeb');
-        }
+        drawEntity3D(ctx, proj, wx, wy, wz, 1.0, 'goal', { locked: playerActiveM && gCtx.goalLocked }, theme, ga);
       }
       if (gCtx.ghostCell === cid0 || gCtx.ghostCell === cid1) {
         drawMorphEntity(gCtx.ghostCell === cid0, gCtx.ghostCell === cid1, 'ghost', {});
       }
       const pA = (cid0 === playerCell ? (1 - s) : 0) + (cid1 === playerCell ? s : 0);
       if (pA > 0.03) {
-        const pPt = bump
-          ? proj.projectWorld(wx + bump[plane.uAxis], wy + bump[plane.vAxis], wz + bump[plane.wAxis] * proj.zSpread)
-          : pt;
-        drawEntityAtScreen(ctx, pPt, er * (1.0 + 0.18 * pA), 'player', { player }, theme, clamp(pA, 0, 1));
+        if (innerMode === 'nowalls' && walls4d && pA > 0.05) {
+          drawPlayerRoomCage3D(ctx, proj, u, v, w3, walls4d[cidR], plane, theme);
+        }
+        const px = bump ? wx + bump[plane.uAxis] : wx;
+        const py = bump ? wy + bump[plane.vAxis] : wy;
+        const pz = bump ? wz + bump[plane.wAxis] * proj.zSpread : wz;
+        drawEntity3D(ctx, proj, px, py, pz, 1.0, 'player', { player }, theme, clamp(pA, 0, 1));
       }
     }
 
@@ -4206,8 +5007,15 @@
       ctx.stroke();
       ctx.restore();
     };
-    drawDistantAnchor(playerCell, solRgb);
-    drawDistantAnchor(goalCell, [251, 191, 36]);
+    const solPreviewMD = Boolean(appState.showSolution && optimalCells.length > 1);
+    if (player && player.active) {
+      drawDistantAnchor(playerCell, solRgb);
+      if (!player.goalHidden) drawDistantAnchor(goalCell, [251, 191, 36]);
+      if (solPreviewMD && startCell !== playerCell) drawDistantAnchor(startCell, emeraldRgb);
+    } else if (solPreviewMD) {
+      drawDistantAnchor(startCell, emeraldRgb);
+      drawDistantAnchor(goalCell, [251, 191, 36]);
+    }
 
     // Route comparison optimal tour within morphing slices
     if (gCtx.compareRouteCells) {
@@ -4240,36 +5048,73 @@
       if (h1 !== h0) drawTourSlice(h1, 0.92 * s);
     }
 
+    // 4D Time-Ribbon across T layers in morph view (last 12 visitedCells)
+    if (visitedOrder.length >= 2) {
+      drawTimeRibbon4D(ctx, visitedOrder, (cid) => {
+        if (cid < 0 || cid >= total) return null;
+        const c = cellToCoord(cid, w, h, d);
+        const cv = [c.x, c.y, c.z, c.t];
+        return proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
+      }, theme.isLight);
+    }
+
+    // Connected orange breadcrumb trail within morphing slices
+    if (visitedOrder.length >= 2) {
+      const vo = visitedOrder;
+      const drawTrailSlice = (targetH, alphaVal) => {
+        if (alphaVal <= 0.04) return;
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${(0.82 * alphaVal).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.8, proj.scale * proj.zoom * 0.085);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (let i = 1; i < vo.length; i++) {
+          const a = cellToCoord(vo[i - 1], w, h, d);
+          const b = cellToCoord(vo[i], w, h, d);
+          const av = [a.x, a.y, a.z, a.t];
+          const bv = [b.x, b.y, b.z, b.t];
+          if (av[plane.hAxis] !== targetH || bv[plane.hAxis] !== targetH) continue;
+          const manh = Math.abs(av[0] - bv[0]) + Math.abs(av[1] - bv[1]) + Math.abs(av[2] - bv[2]) + Math.abs(av[3] - bv[3]);
+          if (manh !== 1) continue;
+          const pa = proj.projectCell(av[plane.uAxis], av[plane.vAxis], av[plane.wAxis]);
+          const pb = proj.projectCell(bv[plane.uAxis], bv[plane.vAxis], bv[plane.wAxis]);
+          ctx.moveTo(pa.sx, pa.sy);
+          ctx.lineTo(pb.sx, pb.sy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawTrailSlice(h0, 1 - s);
+      if (h1 !== h0) drawTrailSlice(h1, s);
+    }
+
     // Morphing BFS solution spline
     if (appState.showSolution && optimalCells.length > 1) {
       const drawSolSlice = (targetH, alphaVal) => {
         if (alphaVal <= 0.04) return;
-        ctx.save();
-        ctx.strokeStyle = rgbStr(solRgb, alphaVal);
-        ctx.lineWidth = 2.6;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        let drawing = false;
-        ctx.beginPath();
-        for (let i = 0; i < optimalCells.length; i++) {
-          const c = cellToCoord(optimalCells[i], w, h, d);
-          const cv = [c.x, c.y, c.z, c.t];
-          if (cv[plane.hAxis] === targetH) {
-            const p = proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
-            if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
-            else ctx.lineTo(p.sx, p.sy);
-          } else {
-            drawing = false;
+        drawEmeraldSolutionSpline(ctx, () => {
+          let drawing = false;
+          for (let i = 0; i < optimalCells.length; i++) {
+            const c = cellToCoord(optimalCells[i], w, h, d);
+            const cv = [c.x, c.y, c.z, c.t];
+            if (cv[plane.hAxis] === targetH) {
+              const p = proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
+              if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
+              else ctx.lineTo(p.sx, p.sy);
+            } else {
+              drawing = false;
+            }
           }
-        }
-        ctx.stroke();
-        ctx.restore();
+        }, 2.6, alphaVal, theme.isLight);
       };
       drawSolSlice(h0, 0.92 * (1 - s));
       if (h1 !== h0) drawSolSlice(h1, 0.92 * s);
     }
 
-    drawCompassTriad3D(ctx, proj, theme, plane);
+    if (!isSS) {
+      drawCompassTriad3D(ctx, proj, theme, plane);
+    }
 
     // Compact bottom-left status readout (above bottom-left edge, clear of morph bar)
     const styleTag = innerMode === 'exploded'
@@ -4316,11 +5161,6 @@
 
   function getPolyPlaneInfo(vs) {
     return HYPERPLANES[normalizePolyPlaneId(vs && vs.plane)];
-  }
-
-  function smoothstep(t) {
-    const u = clamp(t, 0, 1);
-    return u * u * (3 - 2 * u);
   }
 
   function pointInPoly(px, py, verts) {
@@ -4503,6 +5343,14 @@
     }
     const tesseractStrutVerts = sampleHullStrutVerts(computeConvexHull2D(allPerimVerts), 8);
     const outerLoops = buildPerimeterLoops(perimeterEdges);
+    const bwHalf = boundsW * 0.5;
+    const bhHalf = boundsH * 0.5;
+    let maxRadiusXY = 0;
+    for (let i = 0; i < allPerimVerts.length; i++) {
+      const r = Math.hypot(allPerimVerts[i].x - bwHalf, allPerimVerts[i].y - bhHalf);
+      if (r > maxRadiusXY) maxRadiusXY = r;
+    }
+    if (maxRadiusXY <= 0) maxRadiusXY = Math.hypot(bwHalf, bhHalf);
 
     // Lookup tables from (z, t, baseEdgeId/baseIdx) -> prismEdge.id
     const numLayers = depth * sizeT;
@@ -4599,6 +5447,7 @@
       strutVerts,
       tesseractStrutVerts,
       outerLoops,
+      maxRadiusXY,
       planarEdgeId,
       vertEdgeId,
       tempEdgeId,
@@ -4722,7 +5571,17 @@
     const camDist = span * 2.55 + 6;
     const minDim = Math.min(boxW, boxH);
     const diag = Math.max(1.5, Math.sqrt(bw * bw + bh * bh + wSpan * wSpan) * 0.60);
-    const scale = (minDim * fitRatio) / diag;
+    let scale = (minDim * fitRatio) / diag;
+    if (opts && opts.screensaverFit) {
+      const halfW = Math.max(30, (opts.availHalfW != null ? opts.availHalfW : (boxW * 0.5 - Math.max(28, boxW * 0.045))));
+      const halfH = Math.max(30, (opts.availHalfH != null ? opts.availHalfH : (boxH * 0.5 - Math.max(28, boxH * 0.045))));
+      const isExploded = spread > 1.05 || (opts.innerMode === 'exploded');
+      const sp = info.avgSpacing || lSpace;
+      const baseR = (info.maxRadiusXY > 0) ? info.maxRadiusXY : Math.hypot(bw * 0.5, bh * 0.5);
+      const rXY = baseR + (isExploded ? 0.55 * sp : 0.25 * sp);
+      const hz = ((dimW - 1) * spread + 1.0) * lSpace * 0.5 + (opts.innerMode === 'walls' || isExploded ? 0.50 * sp : 0.35 * sp);
+      scale = computeSafeCylindricalScale(rXY, hz, camDist, halfW, halfH, 0.20, 0.60, pitch) * (opts.scaleMult || 1.0);
+    }
 
     function projectWorld(wx, wy, wz) {
       const rx = wx * cosY - wy * sinY;
@@ -4773,6 +5632,7 @@
       projectCellId,
       wToWorldZ,
       scale: scale * zoom,
+      zoom: 1.0,
       spread,
       lSpace,
       dimW,
@@ -4781,7 +5641,7 @@
     };
   }
 
-  function createPolyProjector4D(cssW, cssH, info, vs) {
+  function createPolyProjector4D(cssW, cssH, info, vs, opts) {
     const yaw = vs ? vs.yaw : -0.62;
     const pitch = vs ? vs.pitch : 0.48;
     const zoom = clamp((vs && vs.zoom) || 1.0, 0.5, 2.2);
@@ -4816,8 +5676,19 @@
     const wCam = 3.8;
     const zCam = 5.4;
     const cx = cssW * 0.5;
-    const cy = cssH * 0.53;
-    const screenScale = Math.min(cssW, cssH) * 0.34;
+    let cy = cssH * 0.53;
+    let screenScale = Math.min(cssW, cssH) * 0.34;
+    if (opts && opts.screensaverFit) {
+      cy = cssH * 0.5;
+      const marginX = Math.max(30, cssW * 0.05);
+      const marginY = Math.max(30, cssH * 0.05);
+      const halfAvail = Math.max(40, Math.min(cssW * 0.5 - marginX, cssH * 0.5 - marginY));
+      const baseR = (info.maxRadiusXY > 0) ? info.maxRadiusXY : Math.hypot(bw * 0.5, bh * 0.5);
+      const r4 = Math.hypot(baseR * normScale, zHalf * normScale, tHalf * normScale);
+      const r3 = r4 * wCam / Math.sqrt(Math.max(0.25, wCam * wCam - r4 * r4));
+      const r2 = r3 * zCam / Math.sqrt(Math.max(0.25, zCam * zCam - r3 * r3));
+      screenScale = halfAvail / Math.max(0.5, r2);
+    }
 
     function projectWorld4D(wx, wy, wz, wt) {
       // Optional hyperplane basis rotation Q before XW/YW tesseract orbit
@@ -5221,14 +6092,16 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, info.total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
     const activeCell = appState.activeCell != null ? appState.activeCell : -1;
 
     const alphaScale = (opts && opts.alphaScale != null) ? clamp(opts.alphaScale, 0, 1) : 1.0;
-    const innerMode = (opts && opts.innerMode) || vs.innerMode || 'cutaway';
+    const innerMode = normalizeInnerMode((opts && opts.innerMode) || vs.innerMode);
+    const wireOpacity = getWireOpacity(vs);
+    const hasPlayer = playerCell >= 0;
     const recordHits = !(opts && opts.recordHits === false);
     const hitPriority = (opts && opts.hitPriority) || 0;
     const ghostTintRgb = opts && opts.ghostTintRgb;
@@ -5249,12 +6122,18 @@
     const futureRgb = parseColorToRgb(theme.hyperFuture);
     const pastRgb = parseColorToRgb(theme.hyperPast);
     const solRgb = parseColorToRgb(theme.active);
+    const shaftRgb = parseColorToRgb(theme.cubeShaftUp);
+    const outlineRgb = parseColorToRgb(theme.cubeCorridorOutline);
+    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, 0.48);
+    const frameRgb = parseColorToRgb(theme.cubeFrame);
+    const textRgb = parseColorToRgb(theme.cubeText);
+    const emeraldRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
     const cellPxScale = proj.scale * info.avgSpacing;
     const bw2 = info.boundsW * 0.5;
     const bh2 = info.boundsH * 0.5;
 
     const focusW = clamp((vs.sliceW != null ? vs.sliceW : vs.sliceZ) || 0, 0, dimW - 1);
-    const bfsFocus = (playerCell >= 0 && innerMode === 'cutaway')
+    const bfsFocus = hasPlayer
       ? computePolyBfsDistances4D(info, edgeOpen, playerCell, isGallery ? 3 : 5)
       : null;
 
@@ -5385,8 +6264,8 @@
 
         const state = cellStates ? cellStates[cid] : 0;
         const isPlayer = cid === playerCell;
-        const isGoal = cid === goalCell;
-        const isStart = cid === startCell;
+        const isGoal = Boolean(player && player.active && !player.goalHidden) && cid === goalCell;
+        const isStart = Boolean(player && player.active && (player.moves || 0) > 0 && cid !== playerCell) && cid === startCell;
         const isActive = cid === activeCell;
         const isHighlight = highlightSet.has(cid);
         const isVisited = visitedSet.has(cid);
@@ -5398,27 +6277,17 @@
         const hasPotion = potionCells.has(cid);
 
         let vis = 1.0;
-        if (innerMode === 'slice') {
-          if (wIdx === focusW) vis = 1.0;
-          else if (Math.abs(wIdx - focusW) === 1) vis = 0.14;
-          else vis = 0.0;
-        } else if (innerMode === 'cutaway') {
-          if (isPlayer || isGoal || isStart || isActive || isHighlight || hasEnemy || hasPotion || isOptimal || isVisited) {
-            vis = 1.0;
-          } else if (bfsFocus) {
-            const dist = bfsFocus.get(cid);
-            if (dist != null) vis = Math.max(0.32, 1.0 - dist * 0.14);
-            else if (hasFuture || hasPast) vis = 0.28;
-            else vis = 0.12;
-          } else if (hasFuture || hasPast || state > 0) {
-            vis = isGallery ? 0.62 : 0.68;
-          } else {
-            vis = 0.24;
-          }
-        } else if (innerMode === 'xray') {
-          vis = (isPlayer || isGoal || isActive || hasEnemy || hasPotion || isOptimal) ? 0.95 : 0.36;
+        if (isPlayer || isGoal || isStart || isActive || isHighlight || hasEnemy || hasPotion || isOptimal || isVisited) {
+          vis = 1.0;
+        } else if (bfsFocus) {
+          const dist = bfsFocus.get(cid);
+          if (dist != null) vis = Math.max(0.32, 1.0 - dist * 0.14);
+          else if (hasFuture || hasPast) vis = 0.28;
+          else vis = 0.12;
+        } else if (hasFuture || hasPast || state > 0) {
+          vis = isGallery ? 0.62 : 0.68;
         } else {
-          vis = 0.92;
+          vis = isGallery ? 0.44 : 0.52;
         }
 
         visByKey[key] = vis;
@@ -5433,52 +6302,24 @@
     const camZSpan = Math.max(0.01, maxCamZ - minCamZ);
     cells.sort((a, b) => a.pt.camZ - b.pt.camZ);
 
-    // Unified continuous translucent floor plate(s) for slice and exploded modes
-    if (innerMode === 'slice') {
-      drawPolyLayerFloorPlate3D(
-        ctx, proj, info, focusW,
-        rgbStr(floorRgb, alphaScale * (theme.isLight ? 0.32 : 0.24)),
-        rgbStr(eraRgb, alphaScale * 0.36),
-        0.9
-      );
-    } else if (innerMode === 'exploded') {
-      const layerOrder = [];
-      for (let wIdx = 0; wIdx < dimW; wIdx++) {
-        layerOrder.push({ wIdx, camZ: proj.projectWorld(0, 0, proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5).camZ });
-      }
-      layerOrder.sort((a, b) => a.camZ - b.camZ);
-      for (let i = 0; i < layerOrder.length; i++) {
-        drawPolyLayerFloorPlate3D(
-          ctx, proj, info, layerOrder[i].wIdx,
-          rgbStr(floorRgb, alphaScale * (theme.isLight ? 0.22 : 0.16)),
-          rgbStr(eraRgb, alphaScale * 0.26),
-          0.75
-        );
-      }
-    }
-
-    // Pass 1: Seamless polygonal floor tiles at zFloor
-    const hoveredBorders = [];
-    for (let i = 0; i < cells.length; i++) {
-      const { cid, b, wIdx, isPlayer, isGoal, isVisited, isOptimal, vis } = cells[i];
-      const cellAlpha = vis * alphaScale;
-      if (cellAlpha <= 0.02) continue;
+    const drawPolySliceTile = (c, alphaMult) => {
+      const { cid, b, wIdx, isPlayer, isGoal, isVisited, isOptimal, vis } = c;
+      const cellAlpha = vis * alphaScale * alphaMult;
+      if (cellAlpha <= 0.02) return null;
 
       const isHovered = vs.hoverTargetCell === cid;
       const zoneTint = getZoneTint(appState, cid);
       const heatRgb = getHeatmapTint(appState, cid, theme.isLight);
 
-      const drawTiles = (innerMode === 'slice' && wIdx === focusW) ||
-        innerMode === 'exploded' ||
-        isVisited || isOptimal || isPlayer || isGoal || isHovered ||
-        heatRgb != null || (zoneTint && zoneTint.focused);
-      if (!drawTiles) continue;
+      const drawTiles = (innerMode === 'walls' && wIdx === focusW) ||
+        innerMode === 'exploded';
+      if (!drawTiles) return null;
 
       const bc = info.baseCells[b];
-      if (!bc || !bc.vertices || bc.vertices.length < 3) continue;
+      if (!bc || !bc.vertices || bc.vertices.length < 3) return null;
 
       let tileRgb = floorRgb;
-      let tileAlpha = cellAlpha * (innerMode === 'slice' && wIdx === focusW ? 0.14 : (innerMode === 'exploded' ? 0.16 : 0.20));
+      let tileAlpha = cellAlpha * 0.16;
       let hasTint = false;
 
       if (zoneTint) {
@@ -5490,12 +6331,12 @@
         tileAlpha = cellAlpha * 0.28;
         hasTint = true;
       } else if (isVisited) {
-        tileRgb = blendRgb(eraRgb, solRgb, 0.32);
-        tileAlpha = cellAlpha * 0.22;
+        tileRgb = [251, 146, 60];
+        tileAlpha = cellAlpha * 0.24;
         hasTint = true;
       } else if (isOptimal) {
-        tileRgb = solRgb;
-        tileAlpha = cellAlpha * 0.24;
+        tileRgb = emeraldRgb;
+        tileAlpha = cellAlpha * 0.15;
         hasTint = true;
       } else if (isPlayer || isGoal) {
         tileRgb = parseColorToRgb(isGoal ? '#fbbf24' : theme.active);
@@ -5505,171 +6346,237 @@
 
       const zFloor = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
       const polyPts = bc.vertices.map((v) => proj.projectBasePointZ(v.x, v.y, zFloor));
-      if (hasTint || (innerMode === 'slice' && wIdx === focusW) || innerMode === 'exploded') {
+      if (hasTint) {
         drawPolygon(ctx, polyPts, rgbStr(tileRgb, tileAlpha), null, 0);
       }
 
       if ((zoneTint && zoneTint.focused) || isHovered) {
-        hoveredBorders.push({
+        return {
           pts: polyPts,
           stroke: isHovered
             ? rgbStr(solRgb, 0.95)
             : rgbStr(zoneTint.rgb, clamp(cellAlpha * 0.95, 0, 1)),
           lineWidth: isHovered ? 1.8 : 1.4,
-        });
+        };
       }
-    }
-    for (let i = 0; i < hoveredBorders.length; i++) {
-      const hb = hoveredBorders[i];
-      drawPolygon(ctx, hb.pts, null, hb.stroke, hb.lineWidth);
-    }
+      return null;
+    };
 
-    // Pass 2: Depth-sorted raised walls (slice, exploded, focal cutaway)
-    const wallLayers = [];
-    if (innerMode === 'slice') {
-      wallLayers.push(focusW);
-    } else if (innerMode === 'exploded' && !isGallery) {
-      for (let wIdx = 0; wIdx < dimW; wIdx++) wallLayers.push(wIdx);
-    } else if (innerMode === 'cutaway' && !isGallery) {
-      for (let wIdx = 0; wIdx < dimW; wIdx++) wallLayers.push(wIdx);
-    }
-
-    if (wallLayers.length > 0) {
-      const wh = info.layerSpacing * (innerMode === 'exploded' ? 0.42 : 0.54);
-      const fillRatio = theme.isLight ? 0.24 : 0.28;
-      const strokeRatio = theme.isLight ? 0.68 : 0.58;
-      const isFocalCell = (cid) => cid === playerCell || (bfsFocus && bfsFocus.has(cid) && bfsFocus.get(cid) <= 1);
+    const drawPolySliceWallStack = (wIdx, whFrac, fillRatio, strokeRatio) => {
+      const zt = getPolySliceZT(wIdx, sliceHVal, planeId);
+      const zBase = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
+      const zTop = zBase + whFrac * info.layerSpacing;
       const quads = [];
 
-      for (let li = 0; li < wallLayers.length; li++) {
-        const wIdx = wallLayers[li];
-        const zt = getPolySliceZT(wIdx, sliceHVal, planeId);
-        const zBase = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
-        const zTop = zBase + wh;
+      for (let ei = 0; ei < info.baseEdges.length; ei++) {
+        const e = info.baseEdges[ei];
+        if (!e.p1 || !e.p2) continue;
+        const closed = e.b === -1 || !isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, zt.z, zt.t, ei));
+        if (!closed) continue;
 
-        for (let ei = 0; ei < info.baseEdges.length; ei++) {
-          const e = info.baseEdges[ei];
-          if (!e.p1 || !e.p2) continue;
-          const closed = e.b === -1 || !isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, zt.z, zt.t, ei));
-          if (!closed) continue;
+        const visA = visByKey[wIdx * info.layerCells + e.a];
+        const visB = e.b >= 0 ? visByKey[wIdx * info.layerCells + e.b] : 0;
+        const segVis = Math.max(visA, visB, isGallery ? 0.65 : 0.45);
+        const segAlpha = segVis * alphaScale;
+        if (segAlpha <= 0.02) continue;
 
-          const cidA = getPolySliceCellId(info, e.a, wIdx, sliceHVal, planeId);
-          const cidB = e.b >= 0 ? getPolySliceCellId(info, e.b, wIdx, sliceHVal, planeId) : -1;
-          if (innerMode === 'cutaway') {
-            if (!isFocalCell(cidA) && !(cidB >= 0 && isFocalCell(cidB))) continue;
-          }
-
-          const visA = visByKey[wIdx * info.layerCells + e.a];
-          const visB = e.b >= 0 ? visByKey[wIdx * info.layerCells + e.b] : 0;
-          const segAlpha = Math.max(visA, visB) * alphaScale;
-          if (segAlpha <= 0.02) continue;
-
-          const b1 = proj.projectBasePointZ(e.p1.x, e.p1.y, zBase);
-          const b2 = proj.projectBasePointZ(e.p2.x, e.p2.y, zBase);
-          const t2 = proj.projectBasePointZ(e.p2.x, e.p2.y, zTop);
-          const t1 = proj.projectBasePointZ(e.p1.x, e.p1.y, zTop);
-          quads.push({
-            pts: [b1, b2, t2, t1],
-            camZ: (b1.camZ + b2.camZ + t1.camZ + t2.camZ) * 0.25,
-            fill: rgbStr(wallPaneRgb, segAlpha * fillRatio),
-            stroke: rgbStr(wallRgb, segAlpha * strokeRatio),
-          });
-        }
+        const b1 = proj.projectBasePointZ(e.p1.x, e.p1.y, zBase);
+        const b2 = proj.projectBasePointZ(e.p2.x, e.p2.y, zBase);
+        const t2 = proj.projectBasePointZ(e.p2.x, e.p2.y, zTop);
+        const t1 = proj.projectBasePointZ(e.p1.x, e.p1.y, zTop);
+        quads.push({
+          pts: [b1, b2, t2, t1],
+          camZ: (b1.camZ + b2.camZ + t1.camZ + t2.camZ) * 0.25,
+          fill: rgbStr(wallPaneRgb, segAlpha * fillRatio),
+          stroke: rgbStr(wallRgb, segAlpha * strokeRatio),
+        });
       }
       if (quads.length > 0) {
         quads.sort((a, b) => a.camZ - b.camZ);
         for (let i = 0; i < quads.length; i++) {
           const q = quads[i];
-          drawPolygon(ctx, q.pts, q.fill, q.stroke, 0.85);
+          drawPolygon(ctx, q.pts, q.fill, q.stroke, isGallery ? 0.75 : 0.85);
         }
       }
-    }
+    };
 
-    // Pass 3: Sleek depth-shaded luminous 3D corridor tubes (xray, cutaway, gallery ONLY)
-    if (innerMode === 'xray' || innerMode === 'cutaway' || isGallery) {
-      const outerW = isGallery ? 2.0 : 2.6;
-      const innerW = outerW * 0.55;
-      const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
-      const tubeSegments = [];
-
-      const pushTube = (ca, cb, keyA, keyB) => {
-        if (innerMode === 'cutaway' && !isGallery && visByKey[keyA] < 0.25 && visByKey[keyB] < 0.25) return;
-        const p0 = ptMap.get(keyA);
-        const p1 = ptMap.get(keyB);
-        if (!p0 || !p1) return;
-        const midCamZ = (p0.camZ + p1.camZ) * 0.5;
-        const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
-
-        let baseAlpha;
-        if (isGallery) {
-          baseAlpha = isActiveGallery
-            ? (0.50 + depthNorm * 0.32)
-            : (0.36 + depthNorm * 0.22);
-        } else {
-          baseAlpha = 0.48 + depthNorm * 0.40;
+    if (innerMode === 'exploded') {
+      // Luminous vertical ±W elevator shaft beams between separated stacks
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let wIdx = 0; wIdx < dimW - 1; wIdx++) {
+        const isActivePair = (wIdx === focusW || wIdx + 1 === focusW);
+        for (let b = 0; b < info.layerCells; b++) {
+          if (!getPolyWEdgeOpen(info, edgeOpen, b, wIdx, sliceHVal, planeId)) continue;
+          const kA = wIdx * info.layerCells + b;
+          const kB = (wIdx + 1) * info.layerCells + b;
+          const p0 = ptMap.get(kA) || proj.projectCell(b, wIdx);
+          const p1 = ptMap.get(kB) || proj.projectCell(b, wIdx + 1);
+          drawExplodedShaftBeam3D(ctx, p0, p1, shaftRgb, isActivePair, alphaScale, isGallery, theme.isLight);
         }
+      }
+      ctx.restore();
 
-        const zoneA = getZoneTint(appState, ca);
-        const zoneB = getZoneTint(appState, cb);
-        const heatA = getHeatmapTint(appState, ca, theme.isLight);
-        const heatB = getHeatmapTint(appState, cb, theme.isLight);
-        const optA = appState.showSolution && optimalSet.has(ca);
-        const optB = appState.showSolution && optimalSet.has(cb);
-
-        let tubeRgb = eraRgb;
-        if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) {
-          tubeRgb = (zoneA && zoneA.focused) ? zoneA.rgb : zoneB.rgb;
-          baseAlpha = Math.max(baseAlpha, 0.85);
-        } else if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) {
-          tubeRgb = zoneA.rgb;
-          baseAlpha *= 0.25;
-        } else if ((zoneA && !zoneA.dimmed) || (zoneB && !zoneB.dimmed)) {
-          tubeRgb = (zoneA && !zoneA.dimmed) ? zoneA.rgb : zoneB.rgb;
-        } else if (heatA || heatB) {
-          tubeRgb = (heatA && heatB) ? blendRgb(heatA, heatB, 0.5) : (heatA || heatB);
-        } else if (optA && optB) {
-          tubeRgb = solRgb;
-          baseAlpha = Math.max(baseAlpha, 0.88);
-        }
-
-        const finalAlpha = clamp(baseAlpha * alphaScale, 0, 1);
-        const coreRgb = blendRgb(
-          tubeRgb,
-          theme.isLight ? [255, 250, 240] : [255, 255, 255],
-          theme.isLight ? 0.16 : 0.22
-        );
-        tubeSegments.push({
-          a: p0,
-          b: p1,
-          camZ: midCamZ,
-          outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), finalAlpha * 0.72),
-          innerColor: rgbStr(coreRgb, finalAlpha),
-          outerWidth: outerW,
-          innerWidth: innerW,
-        });
-      };
-
+      const layerOrder = [];
       for (let wIdx = 0; wIdx < dimW; wIdx++) {
-        const zt = getPolySliceZT(wIdx, sliceHVal, planeId);
-        for (let ei = 0; ei < info.baseEdges.length; ei++) {
-          const e = info.baseEdges[ei];
-          if (e.b < 0) continue;
-          const eid = getPolyPlanarEdgeId(info, zt.z, zt.t, ei);
-          if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, eid)) continue;
-          const ca = getPolySliceCellId(info, e.a, wIdx, sliceHVal, planeId);
-          const cb = getPolySliceCellId(info, e.b, wIdx, sliceHVal, planeId);
-          pushTube(ca, cb, wIdx * info.layerCells + e.a, wIdx * info.layerCells + e.b);
+        const zFloor = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
+        layerOrder.push({ wIdx, zFloor, camZ: proj.projectWorld(0, 0, zFloor).camZ });
+      }
+      layerOrder.sort((a, b) => a.camZ - b.camZ);
+
+      for (let li = 0; li < layerOrder.length; li++) {
+        const { wIdx, zFloor } = layerOrder[li];
+        const isActiveStack = wIdx === focusW;
+        drawPolyLayerFloorPlate3D(
+          ctx, proj, info, wIdx,
+          rgbStr(floorRgb, alphaScale * (isActiveStack ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13))),
+          isActiveStack ? rgbStr(solRgb, alphaScale * 0.78) : rgbStr(frameRgb, alphaScale * 0.32),
+          isActiveStack ? 1.4 : 0.75
+        );
+
+        if (!isGallery || isActiveGallery) {
+          const lblPt = proj.projectWorld(-bw2 - info.avgSpacing * 0.35, 0, zFloor);
+          ctx.save();
+          ctx.font = `${isActiveStack ? '700' : '600'} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96 * alphaScale) : rgbStr(textRgb, 0.65 * alphaScale);
+          ctx.fillText(`${plane.wName}${wIdx}`, lblPt.sx, lblPt.sy);
+          ctx.restore();
         }
-        if (wIdx < dimW - 1) {
-          for (let b = 0; b < info.layerCells; b++) {
-            if (!getPolyWEdgeOpen(info, edgeOpen, b, wIdx, sliceHVal, planeId)) continue;
-            const ca = getPolySliceCellId(info, b, wIdx, sliceHVal, planeId);
-            const cb = getPolySliceCellId(info, b, wIdx + 1, sliceHVal, planeId);
-            pushTube(ca, cb, wIdx * info.layerCells + b, (wIdx + 1) * info.layerCells + b);
+
+        const stackBorders = [];
+        for (let i = 0; i < cells.length; i++) {
+          if (cells[i].wIdx !== wIdx) continue;
+          const hb = drawPolySliceTile(cells[i], isActiveStack ? 1.0 : 0.78);
+          if (hb) stackBorders.push(hb);
+        }
+        for (let i = 0; i < stackBorders.length; i++) {
+          const hb = stackBorders[i];
+          drawPolygon(ctx, hb.pts, null, hb.stroke, hb.lineWidth);
+        }
+
+        if (isActiveStack) {
+          drawPolySliceWallStack(wIdx, 0.42, 0.32, 0.70);
+        } else {
+          drawPolySliceWallStack(wIdx, 0.36, 0.18, 0.46);
+        }
+      }
+    } else {
+      // nowalls or walls mode
+      if (innerMode === 'walls') {
+        drawPolyLayerFloorPlate3D(
+          ctx, proj, info, focusW,
+          rgbStr(floorRgb, alphaScale * lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity)),
+          rgbStr(frameRgb, alphaScale * 0.72),
+          1.15
+        );
+      }
+
+      // Pass 1: Seamless polygonal floor tiles at zFloor
+      const hoveredBorders = [];
+      for (let i = 0; i < cells.length; i++) {
+        const hb = drawPolySliceTile(cells[i], 1.0);
+        if (hb) hoveredBorders.push(hb);
+      }
+      for (let i = 0; i < hoveredBorders.length; i++) {
+        const hb = hoveredBorders[i];
+        drawPolygon(ctx, hb.pts, null, hb.stroke, hb.lineWidth);
+      }
+
+      // Pass 2: In 'walls' mode, raised walls across ALL closed edges of focusW
+      if (innerMode === 'walls') {
+        const wallFillRatio = theme.isLight ? 0.24 : 0.28;
+        const wallStrokeRatio = theme.isLight ? 0.68 : 0.62;
+        drawPolySliceWallStack(focusW, 0.48, wallFillRatio, wallStrokeRatio);
+      }
+
+      // Pass 3: Sleek depth-shaded luminous 3D corridor tubes modulated by wireOpacity
+      if (wireOpacity > 0.005) {
+        const outerW = isGallery ? 2.0 : 2.6;
+        const innerW = outerW * 0.55;
+        const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+        const tubeSegments = [];
+        const zoneHighlightScale = clamp(wireOpacity / 0.5, 0, 1);
+
+        const pushTube = (ca, cb, keyA, keyB, wA, wB) => {
+          const p0 = ptMap.get(keyA);
+          const p1 = ptMap.get(keyB);
+          if (!p0 || !p1) return;
+          const midCamZ = (p0.camZ + p1.camZ) * 0.5;
+          const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
+          const focusDim = (innerMode === 'walls' && wA !== focusW && wB !== focusW) ? 0.68 : 1.0;
+          const rawVis = Math.max(visByKey[keyA], visByKey[keyB]);
+          const baseVis = isGallery
+            ? (hasPlayer && !isActiveGallery ? Math.max(rawVis, 0.40) : Math.max(rawVis, 0.35))
+            : (hasPlayer ? Math.max(rawVis, 0.16) : Math.max(rawVis, 0.52));
+          const shapedVis = shapeWireVisibility(baseVis, wireOpacity, hasPlayer);
+          if (shapedVis <= 0.015) return;
+
+          let baseAlpha = (0.44 + depthNorm * (isGallery ? 0.40 : 0.44)) * shapedVis * focusDim;
+
+          const zoneA = getZoneTint(appState, ca);
+          const zoneB = getZoneTint(appState, cb);
+          const heatA = getHeatmapTint(appState, ca, theme.isLight);
+          const heatB = getHeatmapTint(appState, cb, theme.isLight);
+          const optA = appState.showSolution && optimalSet.has(ca);
+          const optB = appState.showSolution && optimalSet.has(cb);
+
+          let tubeRgb = wA !== wB ? shaftRgb : defaultHorizRgb;
+          if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) {
+            tubeRgb = (zoneA && zoneA.focused) ? zoneA.rgb : zoneB.rgb;
+            baseAlpha = Math.max(baseAlpha, 0.85 * zoneHighlightScale);
+          } else if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) {
+            tubeRgb = zoneA.rgb;
+            baseAlpha *= 0.25;
+          } else if ((zoneA && !zoneA.dimmed) || (zoneB && !zoneB.dimmed)) {
+            tubeRgb = (zoneA && !zoneA.dimmed) ? zoneA.rgb : zoneB.rgb;
+          } else if (heatA || heatB) {
+            tubeRgb = (heatA && heatB) ? blendRgb(heatA, heatB, 0.5) : (heatA || heatB);
+          } else if (optA && optB) {
+            tubeRgb = emeraldRgb;
+            baseAlpha = Math.max(baseAlpha, 0.72 * zoneHighlightScale);
+          }
+
+          const finalAlpha = clamp(baseAlpha * alphaScale, 0, 1);
+          const coreRgb = blendRgb(
+            tubeRgb,
+            theme.isLight ? [255, 250, 240] : [255, 255, 255],
+            theme.isLight ? 0.16 : 0.22
+          );
+          tubeSegments.push({
+            a: p0,
+            b: p1,
+            camZ: midCamZ,
+            outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), finalAlpha * 0.72),
+            innerColor: rgbStr(coreRgb, finalAlpha),
+            outerWidth: outerW,
+            innerWidth: innerW,
+          });
+        };
+
+        for (let wIdx = 0; wIdx < dimW; wIdx++) {
+          const zt = getPolySliceZT(wIdx, sliceHVal, planeId);
+          for (let ei = 0; ei < info.baseEdges.length; ei++) {
+            const e = info.baseEdges[ei];
+            if (e.b < 0) continue;
+            const eid = getPolyPlanarEdgeId(info, zt.z, zt.t, ei);
+            if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, eid)) continue;
+            const ca = getPolySliceCellId(info, e.a, wIdx, sliceHVal, planeId);
+            const cb = getPolySliceCellId(info, e.b, wIdx, sliceHVal, planeId);
+            pushTube(ca, cb, wIdx * info.layerCells + e.a, wIdx * info.layerCells + e.b, wIdx, wIdx);
+          }
+          if (wIdx < dimW - 1) {
+            for (let b = 0; b < info.layerCells; b++) {
+              if (!getPolyWEdgeOpen(info, edgeOpen, b, wIdx, sliceHVal, planeId)) continue;
+              const ca = getPolySliceCellId(info, b, wIdx, sliceHVal, planeId);
+              const cb = getPolySliceCellId(info, b, wIdx + 1, sliceHVal, planeId);
+              pushTube(ca, cb, wIdx * info.layerCells + b, (wIdx + 1) * info.layerCells + b, wIdx, wIdx + 1);
+            }
           }
         }
+        drawCorridorTubes3D(ctx, tubeSegments);
       }
-      drawCorridorTubes3D(ctx, tubeSegments);
     }
 
     // Pass 4: Generation cubes, vertical ±w shaft dots, portals, hit targets & entities
@@ -5694,7 +6601,7 @@
       const wz = proj.wToWorldZ(wIdx);
 
       // Generation cube pulse ONLY while actively generating
-      if (isGenerating && !ghostTintRgb && innerMode !== 'slice' && (isActive || isHighlight || (state >= 2 && state <= 5))) {
+      if (isGenerating && !ghostTintRgb && (isActive || isHighlight || (state >= 2 && state <= 5))) {
         const cubeRgb = isActive ? solRgb
           : isHighlight ? futureRgb
           : (zoneTint ? zoneTint.rgb : getStateRgb(theme, state));
@@ -5750,40 +6657,38 @@
           if (isPlayer) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
           if (cid === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
         }
-        if (isStart && !isPlayer && fState > 0) {
-          drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, alphaScale * 0.9 * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+        const sp = info.avgSpacing;
+        const playerActivePoly = Boolean(player && player.active);
+        const solPreviewPoly = Boolean(appState.showSolution && optimalCells.length > 1);
+        if (gCtx.sealedSet && gCtx.sealedSet.has(cid) && fState > 0) {
+          drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, alphaScale * 0.78, theme.isLight);
+        }
+        const showStartPoly = cid === startCell && (playerActivePoly ? (((player.moves || 0) > 0 || solPreviewPoly) && !isPlayer) : solPreviewPoly);
+        const showGoalPoly = cid === goalCell && (playerActivePoly ? !player.goalHidden : solPreviewPoly);
+        if (showStartPoly && fState > 0) {
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'start', {}, theme, (playerActivePoly ? alphaScale * 0.82 : alphaScale * 0.96) * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
         }
         if (gCtx.waystoneCells.has(cid) && fEnt > 0.01) {
-          drawEntityAtScreen(ctx, pt, er, 'waystone', {}, theme, alphaScale * fEnt);
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'waystone', {}, theme, alphaScale * fEnt);
         }
         if (hasPotion && fEnt > 0.01) {
-          drawEntityAtScreen(ctx, pt, er, 'potion', {}, theme, alphaScale * fEnt);
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'potion', {}, theme, alphaScale * fEnt);
         }
         if (hasEnemy && fEnt > 0.01) {
-          drawEntityAtScreen(ctx, pt, er, 'enemy', { enemy: enemyByCell.get(cid) }, theme, alphaScale * fEnt);
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'enemy', { enemy: enemyByCell.get(cid) }, theme, alphaScale * fEnt);
         }
-        if (isGoal) {
+        if (showGoalPoly) {
           const ga = alphaScale * (gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1);
-          const gr = info.avgSpacing * 0.28;
-          if (gCtx.goalLocked) {
-            drawLockedOctahedron3D(ctx, proj, wx, wy, wz, gr, ga, theme.isLight);
-          } else {
-            drawBeaconHalo(ctx, pt, [251, 191, 36], er * 2.5, ga * 0.72);
-            drawOctahedron3D(ctx, proj, wx, wy, wz, gr, [251, 191, 36], ga, theme.isLight ? '#78350f' : '#fffbeb');
-          }
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'goal', { locked: playerActivePoly && gCtx.goalLocked }, theme, ga);
         }
         if (gCtx.ghostCell === cid) {
-          drawEntityAtScreen(ctx, pt, er, 'ghost', {}, theme, alphaScale);
+          drawEntity3D(ctx, proj, wx, wy, wz, sp, 'ghost', {}, theme, alphaScale);
         }
         if (isPlayer) {
-          const pPt = bump
-            ? proj.projectWorld(
-              wx + bump[0] * info.avgSpacing,
-              wy + bump[1] * info.avgSpacing,
-              wz + bump[plane.wAxis] * proj.lSpace * proj.spread
-            )
-            : pt;
-          drawEntityAtScreen(ctx, pPt, er * 1.15, 'player', { player }, theme, alphaScale);
+          const px = bump ? wx + bump[0] * sp : wx;
+          const py = bump ? wy + bump[1] * sp : wy;
+          const pz = bump ? wz + bump[plane.wAxis] * proj.lSpace * proj.spread : wz;
+          drawEntity3D(ctx, proj, px, py, pz, sp, 'player', { player }, theme, alphaScale);
         }
       }
     }
@@ -5815,28 +6720,58 @@
       ctx.restore();
     }
 
-    // BFS Optimal Solution spline within this slice (gated on appState.showSolution)
-    if (appState.showSolution && optimalCells.length > 1) {
+    // Orange Breadcrumb Trail within this slice
+    if (visitedOrder.length >= 2) {
+      const vo = visitedOrder;
       ctx.save();
-      ctx.strokeStyle = rgbStr(solRgb, 0.92 * alphaScale);
-      ctx.lineWidth = isGallery ? 2.1 : 2.8;
-      ctx.lineJoin = 'round';
+      ctx.strokeStyle = `rgba(251, 146, 60, ${(0.82 * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.8, cellPxScale * 0.085);
       ctx.lineCap = 'round';
-      let drawing = false;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      for (let i = 0; i < optimalCells.length; i++) {
-        const pc = polyCellCoord(info, optimalCells[i]);
-        const hVal = planeId === 'xyt' ? pc.z : pc.t;
-        if (hVal === sliceHVal) {
-          const wVal = planeId === 'xyt' ? pc.t : pc.z;
-          const p = ptMap.get(wVal * info.layerCells + pc.baseIdx) || proj.projectCell(pc.baseIdx, wVal);
-          if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
-          else ctx.lineTo(p.sx, p.sy);
-        } else {
-          drawing = false;
+      for (let i = 1; i < vo.length; i++) {
+        const a = polyCellCoord(info, vo[i - 1]);
+        const b = polyCellCoord(info, vo[i]);
+        const aH = planeId === 'xyt' ? a.z : a.t;
+        const bH = planeId === 'xyt' ? b.z : b.t;
+        if (aH !== sliceHVal || bH !== sliceHVal) continue;
+        const adj = info.adjByCell[vo[i - 1]];
+        let linked = false;
+        if (adj) {
+          for (let j = 0; j < adj.length; j++) {
+            if (adj[j].to === vo[i]) { linked = true; break; }
+          }
         }
+        if (!linked) continue;
+        const aW = planeId === 'xyt' ? a.t : a.z;
+        const bW = planeId === 'xyt' ? b.t : b.z;
+        const pa = ptMap.get(aW * info.layerCells + a.baseIdx) || proj.projectCell(a.baseIdx, aW);
+        const pb = ptMap.get(bW * info.layerCells + b.baseIdx) || proj.projectCell(b.baseIdx, bW);
+        ctx.moveTo(pa.sx, pa.sy);
+        ctx.lineTo(pb.sx, pb.sy);
       }
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // BFS Optimal Solution spline within this slice (gated on appState.showSolution)
+    if (appState.showSolution && optimalCells.length > 1) {
+      drawEmeraldSolutionSpline(ctx, () => {
+        let drawing = false;
+        for (let i = 0; i < optimalCells.length; i++) {
+          const pc = polyCellCoord(info, optimalCells[i]);
+          const hVal = planeId === 'xyt' ? pc.z : pc.t;
+          if (hVal === sliceHVal) {
+            const wVal = planeId === 'xyt' ? pc.t : pc.z;
+            const p = ptMap.get(wVal * info.layerCells + pc.baseIdx) || proj.projectCell(pc.baseIdx, wVal);
+            if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
+            else ctx.lineTo(p.sx, p.sy);
+          } else {
+            drawing = false;
+          }
+        }
+      }, isGallery ? 2.1 : 2.8, alphaScale, theme.isLight);
+      ctx.save();
 
       // Faint portal exit dots where solution jumps along h±1
       for (let i = 0; i < optimalCells.length - 1; i++) {
@@ -5866,7 +6801,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, info.total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
 
@@ -6006,31 +6941,35 @@
 
     // Open corridor ribs across ALL 4 axes (clean single-pass lines)
     const edgeOpen = appState.edgeOpen;
-    ctx.save();
-    for (let i = 0; i < info.prismEdges.length; i++) {
-      const pe = info.prismEdges[i];
-      if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, pe.id != null ? pe.id : i)) continue;
-      const cid = pe.a;
-      const nid = pe.b;
-      const pt = pts[cid];
-      const npt = pts[nid];
-      if (!pt || !npt) continue;
-      const edgeVis = Math.max(visWeight[cid], visWeight[nid]);
-      if (edgeVis <= 0.08) continue;
-      const isTime = pe.kind === 'temporal';
-      const zoneA = getZoneTint(appState, cid);
-      const col = (zoneA && !zoneA.dimmed) ? zoneA.rgb
-        : (appState.showSolution && optimalSet.has(cid) && optimalSet.has(nid)) ? solRgb
-        : isTime ? futureRgb
-        : getEraRgb(polyCellCoord(info, cid).t, info.sizeT, theme.isLight);
-      ctx.strokeStyle = rgbStr(col, clamp(edgeVis * (isTime ? 0.78 : 0.56), 0, 1));
-      ctx.lineWidth = isTime ? 2.0 : 1.45;
-      ctx.beginPath();
-      ctx.moveTo(pt.sx, pt.sy);
-      ctx.lineTo(npt.sx, npt.sy);
-      ctx.stroke();
+    const swapWireOpacity = getWireOpacity(vs);
+    if (swapWireOpacity > 0.005) {
+      const wireScale = clamp(swapWireOpacity / 0.75, 0, 1.3);
+      ctx.save();
+      for (let i = 0; i < info.prismEdges.length; i++) {
+        const pe = info.prismEdges[i];
+        if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, pe.id != null ? pe.id : i)) continue;
+        const cid = pe.a;
+        const nid = pe.b;
+        const pt = pts[cid];
+        const npt = pts[nid];
+        if (!pt || !npt) continue;
+        const edgeVis = Math.max(visWeight[cid], visWeight[nid]);
+        if (edgeVis <= 0.08) continue;
+        const isTime = pe.kind === 'temporal';
+        const zoneA = getZoneTint(appState, cid);
+        const col = (zoneA && !zoneA.dimmed) ? zoneA.rgb
+          : (appState.showSolution && optimalSet.has(cid) && optimalSet.has(nid)) ? solRgb
+          : isTime ? futureRgb
+          : getEraRgb(polyCellCoord(info, cid).t, info.sizeT, theme.isLight);
+        ctx.strokeStyle = rgbStr(col, clamp(edgeVis * (isTime ? 0.78 : 0.56) * wireScale, 0, 1));
+        ctx.lineWidth = isTime ? 2.0 : 1.45;
+        ctx.beginPath();
+        ctx.moveTo(pt.sx, pt.sy);
+        ctx.lineTo(npt.sx, npt.sy);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
     // Depth-sorted cell nodes & entities
     items.sort((a, b) => a.pt.camZ - b.pt.camZ);
@@ -6226,21 +7165,26 @@
     const midPulse = Math.sin(f * Math.PI);
 
     const innerMode = normalizeInnerMode(vs.innerMode);
+    const wireOpacity = getWireOpacity(vs);
     const focusW = clamp((vs.sliceW != null ? vs.sliceW : vs.sliceZ) || 0, 0, Math.max(0, dimW - 1));
-    const spread = (vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? 2.05 : 1.0));
+    const spread = (vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? (Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05) : 1.0));
 
     const edgeOpen = appState.edgeOpen;
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
+    const hasPlayer = playerCell >= 0;
     const { startCell, goalCell } = getStartGoal(appState, info.total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
 
     // Slightly elevated center to leave crisp clearance for bottom #hyper4d-morph-bar
-    const proj = createPolyProjector3D(cssW * 0.5, cssH * 0.48, cssW, cssH, info, dimW, vs, {
+    const isSS = Boolean(appState.screensaverActive);
+    const proj = createPolyProjector3D(cssW * 0.5, isSS ? cssH * 0.5 : cssH * 0.48, cssW, cssH, info, dimW, vs, {
       fitRatio: info.baseShape === 'polar' ? 0.64 : 0.60,
       spread,
+      screensaverFit: isSS,
+      innerMode,
     });
     const cellPxScale = proj.scale * info.avgSpacing;
     const bw2 = info.boundsW * 0.5;
@@ -6256,6 +7200,11 @@
     const pastRgb = parseColorToRgb(theme.hyperPast);
     const solRgb = parseColorToRgb(theme.active);
     const shaftRgb = parseColorToRgb(theme.cubeShaftUp);
+    const outlineRgb = parseColorToRgb(theme.cubeCorridorOutline);
+    const defaultHorizRgb = blendRgb(outlineRgb, shaftRgb, 0.48);
+    const frameRgb = parseColorToRgb(theme.cubeFrame);
+    const textRgb = parseColorToRgb(theme.cubeText);
+    const emeraldRgb = theme.isLight ? [4, 120, 87] : [52, 211, 153];
 
     // Optional live h+-1 spectral ghost overlay or peekH overlay
     const peek = vs.peekH != null ? vs.peekH : vs.peekT;
@@ -6299,7 +7248,7 @@
       }
     }
 
-    drawPolyBoundingPrism3D(ctx, proj, info, dimW, theme, 1.0, rgbStr(eraRgb, 0.72));
+    drawPolyBoundingPrism3D(ctx, proj, info, dimW, theme, 1.0, null);
 
     const bfsFocus = playerCell >= 0
       ? computePolyBfsDistances4D(info, edgeOpen, playerCell, 5)
@@ -6377,20 +7326,32 @@
         tileAlpha = vis * 0.28 * alphaMult;
         hasHighlight = true;
       } else if (visitedSet.has(cid0) || visitedSet.has(cid1)) {
-        tileRgb = blendRgb(eraRgb, solRgb, 0.32);
-        tileAlpha = vis * 0.22 * alphaMult;
-        hasHighlight = true;
-      } else if (appState.showSolution && (optimalSet.has(cid0) || optimalSet.has(cid1))) {
-        tileRgb = solRgb;
+        tileRgb = [251, 146, 60];
         tileAlpha = vis * 0.24 * alphaMult;
         hasHighlight = true;
-      } else if (cid0 === playerCell || cid1 === playerCell || cid0 === goalCell || cid1 === goalCell) {
-        tileRgb = (cid0 === goalCell || cid1 === goalCell) ? [251, 191, 36] : solRgb;
+      } else if (appState.showSolution && (optimalSet.has(cid0) || optimalSet.has(cid1))) {
+        tileRgb = emeraldRgb;
+        tileAlpha = vis * 0.15 * alphaMult;
+        hasHighlight = true;
+      } else if (cid0 === playerCell || cid1 === playerCell || (Boolean(player && player.active && !player.goalHidden) && (cid0 === goalCell || cid1 === goalCell))) {
+        tileRgb = (Boolean(player && player.active && !player.goalHidden) && (cid0 === goalCell || cid1 === goalCell)) ? [251, 191, 36] : solRgb;
         tileAlpha = vis * 0.22 * alphaMult;
         hasHighlight = true;
       }
 
       const isHovered = vs.hoverTargetCell === cidR;
+      if (innerMode === 'nowalls') {
+        if (isHovered) {
+          ctx.save();
+          ctx.strokeStyle = rgbStr(solRgb, 0.85);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(it.pt.sx, it.pt.sy, Math.max(6, cellPxScale * it.pt.persp * 0.24), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        return null;
+      }
       if (hasHighlight || isHovered) {
         const zFloor = proj.wToWorldZ(wIdx) - info.layerSpacing * 0.5;
         const polyPts = bc.vertices.map((v) => proj.projectBasePointZ(v.x, v.y, zFloor));
@@ -6426,6 +7387,7 @@
 
         const segVis = Math.max(visByKey[kA], kB >= 0 ? visByKey[kB] : 0);
         if (segVis <= 0.03) continue;
+        const wallVis = innerMode === 'walls' ? Math.max(segVis, hasPlayer ? 0.55 : 0.85) : segVis;
 
         let tint = wallPaneRgb;
         let edge = wallRgb;
@@ -6445,8 +7407,8 @@
         wallQuads.push({
           pts: [b1, b2, t2, t1],
           camZ: (b1.camZ + b2.camZ + t1.camZ + t2.camZ) * 0.25,
-          fill: rgbStr(tint, segVis * fillRatio),
-          stroke: rgbStr(edge, segVis * strokeRatio),
+          fill: rgbStr(tint, wallVis * fillRatio),
+          stroke: rgbStr(edge, wallVis * strokeRatio),
         });
       }
       if (wallQuads.length > 0) {
@@ -6463,6 +7425,7 @@
       ctx.save();
       ctx.lineCap = 'round';
       for (let wIdx = 0; wIdx < dimW - 1; wIdx++) {
+        const isActivePair = (wIdx === focusW || wIdx + 1 === focusW);
         for (let b = 0; b < info.layerCells; b++) {
           const o0 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h0, planeId);
           const o1 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h1, planeId);
@@ -6471,39 +7434,15 @@
           const kB = (wIdx + 1) * info.layerCells + b;
           const p0 = ptMap.get(kA) || proj.projectCell(b, wIdx);
           const p1 = ptMap.get(kB) || proj.projectCell(b, wIdx + 1);
-          const vis = Math.max(visByKey[kA], 0.35);
           if (o0 && o1) {
-            ctx.strokeStyle = rgbStr(shaftRgb, clamp(vis * 0.72, 0.18, 0.85));
-            ctx.lineWidth = 2.6;
-            ctx.beginPath();
-            ctx.moveTo(p0.sx, p0.sy);
-            ctx.lineTo(p1.sx, p1.sy);
-            ctx.stroke();
-            ctx.strokeStyle = rgbStr(theme.isLight ? [255, 252, 245] : [255, 255, 255], clamp(vis * 0.45, 0.12, 0.55));
-            ctx.lineWidth = 1.0;
-            ctx.beginPath();
-            ctx.moveTo(p0.sx, p0.sy);
-            ctx.lineTo(p1.sx, p1.sy);
-            ctx.stroke();
+            drawExplodedShaftBeam3D(ctx, p0, p1, shaftRgb, isActivePair, 1.0, false, theme.isLight);
           } else if (!o0 && o1) {
-            const ex = lerp(p0.sx, p1.sx, s);
-            const ey = lerp(p0.sy, p1.sy, s);
-            ctx.strokeStyle = rgbStr(blendRgb(eraRgb1, futureRgb, 0.55), clamp(s * vis * 0.92, 0, 1));
-            ctx.lineWidth = 2.4;
-            ctx.beginPath();
-            ctx.moveTo(p0.sx, p0.sy);
-            ctx.lineTo(ex, ey);
-            ctx.stroke();
+            const endPt = { sx: lerp(p0.sx, p1.sx, s), sy: lerp(p0.sy, p1.sy, s) };
+            drawExplodedShaftBeam3D(ctx, p0, endPt, blendRgb(shaftRgb, futureRgb, 0.55), isActivePair, s, false, theme.isLight, 0.86);
           } else {
             const rem = 1 - s;
-            const ex = lerp(p0.sx, p1.sx, rem);
-            const ey = lerp(p0.sy, p1.sy, rem);
-            ctx.strokeStyle = rgbStr(blendRgb(eraRgb0, pastRgb, 0.55), clamp(rem * vis * 0.92, 0, 1));
-            ctx.lineWidth = 2.4;
-            ctx.beginPath();
-            ctx.moveTo(p0.sx, p0.sy);
-            ctx.lineTo(ex, ey);
-            ctx.stroke();
+            const endPt = { sx: lerp(p0.sx, p1.sx, rem), sy: lerp(p0.sy, p1.sy, rem) };
+            drawExplodedShaftBeam3D(ctx, p0, endPt, blendRgb(shaftRgb, pastRgb, 0.55), isActivePair, rem, false, theme.isLight, 0.86);
           }
         }
       }
@@ -6523,7 +7462,7 @@
         drawPolyLayerFloorPlate3D(
           ctx, proj, info, wIdx,
           rgbStr(floorRgb, isActiveStack ? (theme.isLight ? 0.30 : 0.24) : (theme.isLight ? 0.18 : 0.13)),
-          isActiveStack ? rgbStr(solRgb, 0.78) : rgbStr(eraRgb, 0.28),
+          isActiveStack ? rgbStr(solRgb, 0.78) : rgbStr(frameRgb, 0.32),
           isActiveStack ? 1.4 : 0.75
         );
 
@@ -6533,7 +7472,7 @@
         ctx.font = `${isActiveStack ? '700' : '600'} 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96) : rgbStr(eraRgb, 0.72);
+        ctx.fillStyle = isActiveStack ? rgbStr(solRgb, 0.96) : rgbStr(textRgb, 0.65);
         ctx.fillText(`${plane.wName}${wIdx}`, lblPt.sx, lblPt.sy);
         ctx.restore();
 
@@ -6551,9 +7490,9 @@
 
         // Morphing raised walls on EVERY stack
         if (isActiveStack) {
-          drawPolyMorphWallStack(wIdx, 0.42, 0.42, 0.78);
+          drawPolyMorphWallStack(wIdx, 0.42, 0.32, 0.70);
         } else {
-          drawPolyMorphWallStack(wIdx, 0.36, 0.24, 0.54);
+          drawPolyMorphWallStack(wIdx, 0.36, 0.18, 0.46);
         }
       }
     } else {
@@ -6561,8 +7500,8 @@
       if (innerMode === 'walls') {
         drawPolyLayerFloorPlate3D(
           ctx, proj, info, focusW,
-          rgbStr(floorRgb, theme.isLight ? 0.28 : 0.22),
-          rgbStr(eraRgb, 0.62),
+          rgbStr(floorRgb, lerp(theme.isLight ? 0.48 : 0.42, theme.isLight ? 0.28 : 0.22, wireOpacity)),
+          rgbStr(frameRgb, 0.72),
           1.15
         );
       }
@@ -6580,131 +7519,139 @@
 
       // Pass 2: In 'walls' mode, morphing raised walls across ALL closed edges of focusW
       if (innerMode === 'walls') {
-        const wallFillRatio = theme.isLight ? 0.28 : 0.36;
-        const wallStrokeRatio = theme.isLight ? 0.76 : 0.68;
+        const wallFillRatio = theme.isLight ? 0.24 : 0.28;
+        const wallStrokeRatio = theme.isLight ? 0.68 : 0.62;
         drawPolyMorphWallStack(focusW, 0.48, wallFillRatio, wallStrokeRatio);
       }
 
       // Pass 3: Sleek static tubes (2.6/1.43) + single-pass emerging/retracting tendrils (2.0)
-      const staticTubes = [];
-      const tendrilTubes = [];
-      const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
-      const outerW = 2.6;
-      const innerW = outerW * 0.55;
+      if (wireOpacity > 0.005) {
+        const staticTubes = [];
+        const tendrilTubes = [];
+        const casingBaseRgb = theme.isLight ? [40, 32, 22] : [15, 23, 42];
+        const outerW = 2.6;
+        const innerW = outerW * 0.55;
+        const zoneHighlightScale = clamp(wireOpacity / 0.5, 0, 1);
 
-      const pushMorphEdge = (kA, kB, o0, o1, wA, wB) => {
-        if (!o0 && !o1) return;
-        const vis = visByKey[kA];
-        if (vis <= 0.04) return;
-        const pt = ptMap.get(kA);
-        const p1 = ptMap.get(kB);
-        if (!pt || !p1) return;
-        const cid0 = cell0ByKey[kA], cid1 = cell1ByKey[kA];
-        const nCid0 = cell0ByKey[kB], nCid1 = cell1ByKey[kB];
+        const pushMorphEdge = (kA, kB, o0, o1, wA, wB) => {
+          if (!o0 && !o1) return;
+          const vis = visByKey[kA];
+          if (vis <= 0.04) return;
+          const pt = ptMap.get(kA);
+          const p1 = ptMap.get(kB);
+          if (!pt || !p1) return;
+          const cid0 = cell0ByKey[kA], cid1 = cell1ByKey[kA];
+          const nCid0 = cell0ByKey[kB], nCid1 = cell1ByKey[kB];
 
-        const midCamZ = (pt.camZ + p1.camZ) * 0.5;
-        const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
-        const focusDim = (innerMode === 'walls' && wA !== focusW && wB !== focusW) ? 0.68 : 1.0;
-        let alphaAdj = clamp((0.46 + depthNorm * 0.38) * Math.max(vis, 0.35) * focusDim, 0, 1);
-        let tubeRgb = eraRgb;
+          const midCamZ = (pt.camZ + p1.camZ) * 0.5;
+          const depthNorm = clamp((midCamZ - minCamZ) / camZSpan, 0, 1);
+          const focusDim = (innerMode === 'walls' && wA !== focusW && wB !== focusW) ? 0.68 : 1.0;
+          const baseVis = hasPlayer ? Math.max(vis, 0.16) : Math.max(vis, 0.52);
+          const shapedVis = shapeWireVisibility(baseVis, wireOpacity, hasPlayer);
+          if (shapedVis <= 0.015) return;
+          let alphaAdj = clamp((0.44 + depthNorm * 0.44) * shapedVis * focusDim, 0, 1);
+          let tubeRgb = wA !== wB ? shaftRgb : defaultHorizRgb;
 
-        const z0A = getZoneTint(appState, cid0);
-        const z1A = getZoneTint(appState, cid1);
-        const z0B = getZoneTint(appState, nCid0);
-        const z1B = getZoneTint(appState, nCid1);
-        const ht0A = getHeatmapTint(appState, cid0, theme.isLight);
-        const ht1A = getHeatmapTint(appState, cid1, theme.isLight);
-        const ht0B = getHeatmapTint(appState, nCid0, theme.isLight);
-        const ht1B = getHeatmapTint(appState, nCid1, theme.isLight);
+          const z0A = getZoneTint(appState, cid0);
+          const z1A = getZoneTint(appState, cid1);
+          const z0B = getZoneTint(appState, nCid0);
+          const z1B = getZoneTint(appState, nCid1);
+          const ht0A = getHeatmapTint(appState, cid0, theme.isLight);
+          const ht1A = getHeatmapTint(appState, cid1, theme.isLight);
+          const ht0B = getHeatmapTint(appState, nCid0, theme.isLight);
+          const ht1B = getHeatmapTint(appState, nCid1, theme.isLight);
 
-        const focA = (z0A && z0A.focused) ? z0A.rgb : ((z1A && z1A.focused) ? z1A.rgb : null);
-        const focB = (z0B && z0B.focused) ? z0B.rgb : ((z1B && z1B.focused) ? z1B.rgb : null);
-        if (focA || focB) {
-          tubeRgb = focA || focB;
-          alphaAdj = Math.max(alphaAdj, 0.85);
-        } else if (z0A && z0B && z0A.dimmed && z0B.dimmed && z1A && z1B && z1A.dimmed && z1B.dimmed) {
-          tubeRgb = z0A.rgb;
-          alphaAdj *= 0.25;
-        } else if ((z0A && !z0A.dimmed) || (z1A && !z1A.dimmed)) {
-          const c0 = (z0A && !z0A.dimmed) ? z0A.rgb : eraRgb;
-          const c1 = (z1A && !z1A.dimmed) ? z1A.rgb : eraRgb;
-          tubeRgb = blendRgb(c0, c1, s);
-        } else if (ht0A || ht1A || ht0B || ht1B) {
-          const h0c = (ht0A && ht0B) ? blendRgb(ht0A, ht0B, 0.5) : (ht0A || ht0B || eraRgb);
-          const h1c = (ht1A && ht1B) ? blendRgb(ht1A, ht1B, 0.5) : (ht1A || ht1B || eraRgb);
-          tubeRgb = blendRgb(h0c, h1c, s);
-        }
+          const focA = (z0A && z0A.focused) ? z0A.rgb : ((z1A && z1A.focused) ? z1A.rgb : null);
+          const focB = (z0B && z0B.focused) ? z0B.rgb : ((z1B && z1B.focused) ? z1B.rgb : null);
+          if (focA || focB) {
+            tubeRgb = focA || focB;
+            alphaAdj = Math.max(alphaAdj, 0.85 * zoneHighlightScale);
+          } else if (z0A && z0B && z0A.dimmed && z0B.dimmed && z1A && z1B && z1A.dimmed && z1B.dimmed) {
+            tubeRgb = z0A.rgb;
+            alphaAdj *= 0.25;
+          } else if ((z0A && !z0A.dimmed) || (z1A && !z1A.dimmed)) {
+            const c0 = (z0A && !z0A.dimmed) ? z0A.rgb : eraRgb;
+            const c1 = (z1A && !z1A.dimmed) ? z1A.rgb : eraRgb;
+            tubeRgb = blendRgb(c0, c1, s);
+          } else if (ht0A || ht1A || ht0B || ht1B) {
+            const h0c = (ht0A && ht0B) ? blendRgb(ht0A, ht0B, 0.5) : (ht0A || ht0B || eraRgb);
+            const h1c = (ht1A && ht1B) ? blendRgb(ht1A, ht1B, 0.5) : (ht1A || ht1B || eraRgb);
+            tubeRgb = blendRgb(h0c, h1c, s);
+          }
 
-        if (o0 && o1) {
-          const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
-          staticTubes.push({
-            a: pt,
-            b: p1,
-            camZ: midCamZ,
-            outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), alphaAdj * 0.72),
-            innerColor: rgbStr(coreRgb, alphaAdj),
-            outerWidth: outerW,
-            innerWidth: innerW,
-          });
-        } else if (!o0 && o1) {
-          const endPt = { sx: lerp(pt.sx, p1.sx, s), sy: lerp(pt.sy, p1.sy, s) };
-          const col = blendRgb(eraRgb1, futureRgb, 0.45);
-          tendrilTubes.push({
-            a: pt,
-            b: endPt,
-            camZ: midCamZ,
-            color: rgbStr(col, clamp(s * vis * 0.9 * focusDim, 0, 1)),
-            width: 2.0,
-          });
-        } else {
-          const rem = 1 - s;
-          const endPt = { sx: lerp(pt.sx, p1.sx, rem), sy: lerp(pt.sy, p1.sy, rem) };
-          const col = blendRgb(eraRgb0, pastRgb, 0.45);
-          tendrilTubes.push({
-            a: pt,
-            b: endPt,
-            camZ: midCamZ,
-            color: rgbStr(col, clamp(rem * vis * 0.9 * focusDim, 0, 1)),
-            width: 2.0,
-          });
-        }
-      };
+          if (o0 && o1) {
+            const coreRgb = blendRgb(tubeRgb, theme.isLight ? [255, 250, 240] : [255, 255, 255], theme.isLight ? 0.16 : 0.22);
+            staticTubes.push({
+              a: pt,
+              b: p1,
+              camZ: midCamZ,
+              outerColor: rgbStr(blendRgb(casingBaseRgb, tubeRgb, 0.35), alphaAdj * 0.72),
+              innerColor: rgbStr(coreRgb, alphaAdj),
+              outerWidth: outerW,
+              innerWidth: innerW,
+            });
+          } else if (!o0 && o1) {
+            const endPt = { sx: lerp(pt.sx, p1.sx, s), sy: lerp(pt.sy, p1.sy, s) };
+            const col = blendRgb(eraRgb1, futureRgb, 0.45);
+            const tVis = shapeWireVisibility(hasPlayer ? Math.max(vis, 0.25) : 0.78, wireOpacity, hasPlayer);
+            tendrilTubes.push({
+              a: pt,
+              b: endPt,
+              camZ: midCamZ,
+              color: rgbStr(col, clamp(s * tVis * 0.9 * focusDim, 0, 1)),
+              width: 2.0,
+            });
+          } else {
+            const rem = 1 - s;
+            const endPt = { sx: lerp(pt.sx, p1.sx, rem), sy: lerp(pt.sy, p1.sy, rem) };
+            const col = blendRgb(eraRgb0, pastRgb, 0.45);
+            const tVis = shapeWireVisibility(hasPlayer ? Math.max(vis, 0.25) : 0.78, wireOpacity, hasPlayer);
+            tendrilTubes.push({
+              a: pt,
+              b: endPt,
+              camZ: midCamZ,
+              color: rgbStr(col, clamp(rem * tVis * 0.9 * focusDim, 0, 1)),
+              width: 2.0,
+            });
+          }
+        };
 
-      for (let wIdx = 0; wIdx < dimW; wIdx++) {
-        const ztA = getPolySliceZT(wIdx, h0, planeId);
-        const ztB = getPolySliceZT(wIdx, h1, planeId);
-        for (let ei = 0; ei < info.baseEdges.length; ei++) {
-          const e = info.baseEdges[ei];
-          if (e.b < 0) continue;
-          const o0 = isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, ztA.z, ztA.t, ei));
-          const o1 = isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, ztB.z, ztB.t, ei));
-          pushMorphEdge(wIdx * info.layerCells + e.a, wIdx * info.layerCells + e.b, o0, o1, wIdx, wIdx);
-        }
-        if (wIdx < dimW - 1) {
-          for (let b = 0; b < info.layerCells; b++) {
-            const o0 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h0, planeId);
-            const o1 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h1, planeId);
-            pushMorphEdge(wIdx * info.layerCells + b, (wIdx + 1) * info.layerCells + b, o0, o1, wIdx, wIdx + 1);
+        for (let wIdx = 0; wIdx < dimW; wIdx++) {
+          const ztA = getPolySliceZT(wIdx, h0, planeId);
+          const ztB = getPolySliceZT(wIdx, h1, planeId);
+          for (let ei = 0; ei < info.baseEdges.length; ei++) {
+            const e = info.baseEdges[ei];
+            if (e.b < 0) continue;
+            const o0 = isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, ztA.z, ztA.t, ei));
+            const o1 = isPolyEdgeOpen(edgeOpen, info.prismEdges, getPolyPlanarEdgeId(info, ztB.z, ztB.t, ei));
+            pushMorphEdge(wIdx * info.layerCells + e.a, wIdx * info.layerCells + e.b, o0, o1, wIdx, wIdx);
+          }
+          if (wIdx < dimW - 1) {
+            for (let b = 0; b < info.layerCells; b++) {
+              const o0 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h0, planeId);
+              const o1 = getPolyWEdgeOpen(info, edgeOpen, b, wIdx, h1, planeId);
+              pushMorphEdge(wIdx * info.layerCells + b, (wIdx + 1) * info.layerCells + b, o0, o1, wIdx, wIdx + 1);
+            }
           }
         }
-      }
 
-      drawCorridorTubes3D(ctx, staticTubes);
-      if (tendrilTubes.length > 0) {
-        tendrilTubes.sort((a, b) => a.camZ - b.camZ);
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        for (let i = 0; i < tendrilTubes.length; i++) {
-          const t = tendrilTubes[i];
-          ctx.strokeStyle = t.color;
-          ctx.lineWidth = t.width;
-          ctx.beginPath();
-          ctx.moveTo(t.a.sx, t.a.sy);
-          ctx.lineTo(t.b.sx, t.b.sy);
-          ctx.stroke();
+        drawCorridorTubes3D(ctx, staticTubes);
+        if (tendrilTubes.length > 0) {
+          tendrilTubes.sort((a, b) => a.camZ - b.camZ);
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (let i = 0; i < tendrilTubes.length; i++) {
+            const t = tendrilTubes[i];
+            ctx.strokeStyle = t.color;
+            ctx.lineWidth = t.width;
+            ctx.beginPath();
+            ctx.moveTo(t.a.sx, t.a.sy);
+            ctx.lineTo(t.b.sx, t.b.sy);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
@@ -6738,10 +7685,11 @@
 
       // Morphing entities
       const er = Math.max(4, cellPxScale * pt.persp * 0.22);
+      const sp = info.avgSpacing;
       const drawMorphEntity = (present0, present1, kind, eInfo) => {
         const a = (present0 ? (1 - s) : 0) + (present1 ? s : 0);
         if (a <= 0.03) return;
-        drawEntityAtScreen(ctx, pt, er * (0.72 + 0.28 * a), kind, eInfo, theme, clamp(a, 0, 1));
+        drawEntity3D(ctx, proj, wx, wy, wz, sp, kind, eInfo, theme, clamp(a, 0, 1));
       };
 
       const fStateR = gCtx.fogState(cidR);
@@ -6754,7 +7702,14 @@
         if (cid0 === gCtx.echoHint.nextCell || cid1 === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
       }
 
-      drawMorphEntity(cid0 === startCell && cid0 !== playerCell && gCtx.fogState(cid0) > 0, cid1 === startCell && cid1 !== playerCell && gCtx.fogState(cid1) > 0, 'start', {});
+      const playerActiveM = Boolean(player && player.active);
+      const solPreviewM = Boolean(appState.showSolution && optimalCells.length > 1);
+      if (gCtx.sealedSet && ((gCtx.sealedSet.has(cid0) && (1 - s) > 0.2) || (gCtx.sealedSet.has(cid1) && s > 0.2)) && fStateR > 0) {
+        drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, 0.78, theme.isLight);
+      }
+      const pmStart0 = cid0 === startCell && gCtx.fogState(cid0) > 0 && (playerActiveM ? (((player.moves || 0) > 0 || solPreviewM) && cid0 !== playerCell) : solPreviewM);
+      const pmStart1 = cid1 === startCell && gCtx.fogState(cid1) > 0 && (playerActiveM ? (((player.moves || 0) > 0 || solPreviewM) && cid1 !== playerCell) : solPreviewM);
+      drawMorphEntity(pmStart0, pmStart1, 'start', {});
       if (fEntR > 0.01) {
         drawMorphEntity(gCtx.waystoneCells.has(cid0), gCtx.waystoneCells.has(cid1), 'waystone', {});
         drawMorphEntity(potionCells.has(cid0), potionCells.has(cid1), 'potion', {});
@@ -6762,30 +7717,24 @@
         const e1 = enemyByCell.get(cid1);
         if (e0 || e1) drawMorphEntity(Boolean(e0), Boolean(e1), 'enemy', { enemy: (s < 0.5 ? e0 : e1) || e0 || e1 });
       }
-      const gA = (cid0 === goalCell ? (1 - s) : 0) + (cid1 === goalCell ? s : 0);
+      const gA = (playerActiveM ? !player.goalHidden : solPreviewM) ? ((cid0 === goalCell ? (1 - s) : 0) + (cid1 === goalCell ? s : 0)) : 0;
       if (gA > 0.03) {
         const ga = gA * (gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cidR)) : 1);
-        const gr = info.avgSpacing * 0.28 * (0.75 + 0.25 * gA);
-        if (gCtx.goalLocked) {
-          drawLockedOctahedron3D(ctx, proj, wx, wy, wz, gr, ga, theme.isLight);
-        } else {
-          drawBeaconHalo(ctx, pt, [251, 191, 36], er * 2.5, ga * 0.72);
-          drawOctahedron3D(ctx, proj, wx, wy, wz, gr, [251, 191, 36], ga, theme.isLight ? '#78350f' : '#fffbeb');
-        }
+        drawEntity3D(ctx, proj, wx, wy, wz, sp, 'goal', { locked: playerActiveM && gCtx.goalLocked }, theme, ga);
       }
       if (gCtx.ghostCell === cid0 || gCtx.ghostCell === cid1) {
         drawMorphEntity(gCtx.ghostCell === cid0, gCtx.ghostCell === cid1, 'ghost', {});
       }
       const pA = (cid0 === playerCell ? (1 - s) : 0) + (cid1 === playerCell ? s : 0);
       if (pA > 0.03) {
-        const pPt = bump
-          ? proj.projectWorld(
-            wx + bump[0] * info.avgSpacing,
-            wy + bump[1] * info.avgSpacing,
-            wz + bump[plane.wAxis] * proj.lSpace * proj.spread
-          )
-          : pt;
-        drawEntityAtScreen(ctx, pPt, er * (1.0 + 0.18 * pA), 'player', { player }, theme, clamp(pA, 0, 1));
+        if (innerMode === 'nowalls' && pA > 0.05) {
+          const pcR = polyCellCoord(info, cidR);
+          drawPolyPlayerRoomCage3D(ctx, proj, info, edgeOpen, b, pcR.z, pcR.t, wIdx, planeId, theme);
+        }
+        const px = bump ? wx + bump[0] * sp : wx;
+        const py = bump ? wy + bump[1] * sp : wy;
+        const pz = bump ? wz + bump[plane.wAxis] * proj.lSpace * proj.spread : wz;
+        drawEntity3D(ctx, proj, px, py, pz, sp, 'player', { player }, theme, clamp(pA, 0, 1));
       }
     }
 
@@ -6806,8 +7755,15 @@
       ctx.stroke();
       ctx.restore();
     };
-    drawDistantAnchor(playerCell, solRgb);
-    drawDistantAnchor(goalCell, [251, 191, 36]);
+    const solPreviewMD = Boolean(appState.showSolution && optimalCells.length > 1);
+    if (player && player.active) {
+      drawDistantAnchor(playerCell, solRgb);
+      if (!player.goalHidden) drawDistantAnchor(goalCell, [251, 191, 36]);
+      if (solPreviewMD && startCell !== playerCell) drawDistantAnchor(startCell, emeraldRgb);
+    } else if (solPreviewMD) {
+      drawDistantAnchor(startCell, emeraldRgb);
+      drawDistantAnchor(goalCell, [251, 191, 36]);
+    }
 
     // Route comparison optimal tour within morphing slices
     if (gCtx.compareRouteCells) {
@@ -6841,37 +7797,82 @@
       if (h1 !== h0) drawTourSlice(h1, 0.92 * s);
     }
 
+    // 4D Time-Ribbon across T layers in morph view (last 12 visitedCells)
+    if (visitedOrder.length >= 2) {
+      drawTimeRibbon4D(ctx, visitedOrder, (cid) => {
+        if (cid < 0 || cid >= total) return null;
+        const c = cellToCoord(cid, w, h, d);
+        const cv = [c.x, c.y, c.z, c.t];
+        return proj.projectCell(cv[plane.uAxis], cv[plane.vAxis], cv[plane.wAxis]);
+      }, theme.isLight);
+    }
+
+    // Connected orange breadcrumb trail within morphing slices
+    if (visitedOrder.length >= 2) {
+      const vo = visitedOrder;
+      const drawTrailSlice = (targetH, alphaVal) => {
+        if (alphaVal <= 0.04) return;
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${(0.82 * alphaVal).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.8, cellPxScale * 0.085);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (let i = 1; i < vo.length; i++) {
+          const a = polyCellCoord(info, vo[i - 1]);
+          const b = polyCellCoord(info, vo[i]);
+          const aH = planeId === 'xyt' ? a.z : a.t;
+          const bH = planeId === 'xyt' ? b.z : b.t;
+          if (aH !== targetH || bH !== targetH) continue;
+          const adj = info.adjByCell[vo[i - 1]];
+          let linked = false;
+          if (adj) {
+            for (let j = 0; j < adj.length; j++) {
+              if (adj[j].to === vo[i]) { linked = true; break; }
+            }
+          }
+          if (!linked) continue;
+          const aW = planeId === 'xyt' ? a.t : a.z;
+          const bW = planeId === 'xyt' ? b.t : b.z;
+          const pa = ptMap.get(aW * info.layerCells + a.baseIdx) || proj.projectCell(a.baseIdx, aW);
+          const pb = ptMap.get(bW * info.layerCells + b.baseIdx) || proj.projectCell(b.baseIdx, bW);
+          ctx.moveTo(pa.sx, pa.sy);
+          ctx.lineTo(pb.sx, pb.sy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawTrailSlice(h0, 1 - s);
+      if (h1 !== h0) drawTrailSlice(h1, s);
+    }
+
     // Morphing BFS solution spline (gated on appState.showSolution)
     if (appState.showSolution && optimalCells.length > 1) {
       const drawSolSlice = (targetH, alphaVal) => {
         if (alphaVal <= 0.04) return;
-        ctx.save();
-        ctx.strokeStyle = rgbStr(solRgb, alphaVal);
-        ctx.lineWidth = 2.6;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        let drawing = false;
-        ctx.beginPath();
-        for (let i = 0; i < optimalCells.length; i++) {
-          const pc = polyCellCoord(info, optimalCells[i]);
-          const hValC = planeId === 'xyt' ? pc.z : pc.t;
-          if (hValC === targetH) {
-            const wValC = planeId === 'xyt' ? pc.t : pc.z;
-            const p = ptMap.get(wValC * info.layerCells + pc.baseIdx) || proj.projectCell(pc.baseIdx, wValC);
-            if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
-            else ctx.lineTo(p.sx, p.sy);
-          } else {
-            drawing = false;
+        drawEmeraldSolutionSpline(ctx, () => {
+          let drawing = false;
+          for (let i = 0; i < optimalCells.length; i++) {
+            const pc = polyCellCoord(info, optimalCells[i]);
+            const hValC = planeId === 'xyt' ? pc.z : pc.t;
+            if (hValC === targetH) {
+              const wValC = planeId === 'xyt' ? pc.t : pc.z;
+              const p = ptMap.get(wValC * info.layerCells + pc.baseIdx) || proj.projectCell(pc.baseIdx, wValC);
+              if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
+              else ctx.lineTo(p.sx, p.sy);
+            } else {
+              drawing = false;
+            }
           }
-        }
-        ctx.stroke();
-        ctx.restore();
+        }, 2.6, alphaVal, theme.isLight);
       };
       drawSolSlice(h0, 0.92 * (1 - s));
       if (h1 !== h0) drawSolSlice(h1, 0.92 * s);
     }
 
-    drawPolyCompassTriad3D(ctx, proj, info, dimW, theme, plane);
+    if (!isSS) {
+      drawPolyCompassTriad3D(ctx, proj, info, dimW, theme, plane);
+    }
 
     // Compact bottom-left status readout (clear of #hyper4d-morph-bar)
     const styleTag = innerMode === 'exploded'
@@ -6924,14 +7925,22 @@
       optimalEdgeSet.add(a < b ? `${a}:${b}` : `${b}:${a}`);
     }
 
-    const topPad = 108;
-    const padX = Math.max(18, cssW * 0.035);
+    const isSS = Boolean(appState.screensaverActive);
+    const headerH = isSS ? 26 : 0;
+    const arcHeadroom = isSS ? Math.min(40, cssH * 0.065) : 0;
+    const topPad = isSS ? Math.max(20, cssH * 0.035) : 108;
+    const bottomPad = isSS ? Math.max(24, cssH * 0.04) : 36;
+    const padX = isSS ? Math.max(24, cssW * 0.035) : Math.max(18, cssW * 0.035);
     const slotW = (cssW - padX * 2) / Math.max(1, dimH);
-    const slotH = Math.max(120, cssH - topPad - 36);
-    const cy = topPad + 24 + (slotH - 24) * 0.54;
+    const slotTop = isSS ? (topPad + headerH + arcHeadroom) : (topPad + 24);
+    const slotH = Math.max(100, cssH - slotTop - bottomPad);
+    const cy = isSS ? (slotTop + slotH * 0.5) : (topPad + 24 + (cssH - topPad - 36 - 24) * 0.54);
     const isPolar = info.baseShape === 'polar';
     const fitAct = isPolar ? 0.74 : 0.66;
     const fitSib = isPolar ? 0.66 : 0.58;
+
+    const innerMode = normalizeInnerMode(vs.innerMode);
+    const spread = vs.zSpread != null ? vs.zSpread : (innerMode === 'exploded' ? (Number.isFinite(vs.explodeSpacing) ? clamp(vs.explodeSpacing, 1.15, 3.60) : 2.05) : 1.0);
 
     const projs = [];
     for (let hv = 0; hv < dimH; hv++) {
@@ -6939,7 +7948,12 @@
       const isAct = hv === curH;
       projs.push(createPolyProjector3D(cx, cy, slotW * 0.94, slotH, info, dimW, vs, {
         fitRatio: isAct ? fitAct : fitSib,
-        spread: 1.0,
+        spread,
+        screensaverFit: isSS,
+        innerMode,
+        availHalfW: slotW * 0.45,
+        availHalfH: slotH * 0.46,
+        scaleMult: isAct ? 1.0 : 0.90,
       }));
     }
 
@@ -6961,7 +7975,7 @@
       if (hv === curH) continue;
       eraPts[hv] = renderPolyPlaneSlice(ctx, projs[hv], info, plane, hv, appState, vs, theme, {
         alphaScale: 0.62,
-        innerMode: 'cutaway',
+        innerMode,
         isGallery: true,
         recordHits: true,
         hitPriority: -10,
@@ -7007,12 +8021,18 @@
             const pb = getEraPt(hv + 1, b, wIdx);
             const mx = (pa.sx + pb.sx) * 0.5;
             const arch = Math.min(48, Math.abs(pb.sx - pa.sx) * 0.28 + 14);
-            const my = Math.min(pa.sy, pb.sy) - arch;
+            let my = Math.min(pa.sy, pb.sy) - arch;
+            if (isSS) {
+              const minPeakY = topPad + headerH + 4;
+              const minMy = 2 * minPeakY - 0.5 * (pa.sy + pb.sy);
+              if (my < minMy) my = minMy;
+            }
 
-            const color = isOptimalEdge ? solRgb : (isLocalEdge ? futureRgb : bridgeRgb);
-            const alpha = isOptimalEdge ? 0.94 : (isLocalEdge ? 0.72 : (vs.showAllRifts ? 0.28 : 0.42));
+            const emeraldRgbG = theme.isLight ? [4, 120, 87] : [52, 211, 153];
+            const color = isOptimalEdge ? emeraldRgbG : (isLocalEdge ? futureRgb : bridgeRgb);
+            const alpha = isOptimalEdge ? 0.86 : (isLocalEdge ? 0.72 : (vs.showAllRifts ? 0.28 : 0.42));
             ctx.strokeStyle = rgbStr(color, alpha);
-            ctx.lineWidth = isOptimalEdge ? 2.4 : (isLocalEdge ? 1.8 : 1.0);
+            ctx.lineWidth = isOptimalEdge ? 2.1 : (isLocalEdge ? 1.8 : 1.0);
             ctx.beginPath();
             ctx.moveTo(pa.sx, pa.sy);
             ctx.quadraticCurveTo(mx, my, pb.sx, pb.sy);
@@ -7023,7 +8043,7 @@
               const smy = 0.25 * pa.sy + 0.5 * my + 0.25 * pb.sy;
               ctx.fillStyle = rgbStr(color, alpha);
               ctx.beginPath();
-              ctx.arc(smx, smy, isOptimalEdge ? 3.2 : 2.2, 0, Math.PI * 2);
+              ctx.arc(smx, smy, isOptimalEdge ? 2.8 : 2.2, 0, Math.PI * 2);
               ctx.fill();
             }
           }
@@ -7035,7 +8055,7 @@
     // Active slice on top at full clarity
     renderPolyPlaneSlice(ctx, projs[curH], info, plane, curH, appState, vs, theme, {
       alphaScale: 1.0,
-      innerMode: 'cutaway',
+      innerMode,
       isGallery: true,
       recordHits: true,
       hitPriority: 10,
@@ -7157,7 +8177,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, info.total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalCells = getOptimalPath(appState);
     const optimalSet = getOptimalSet(optimalCells);
@@ -7165,7 +8185,7 @@
     const activeT = clamp(vs.activeT || 0, 0, info.sizeT - 1);
     const curPlane = getPolyPlaneInfo(vs);
 
-    const proj = createPolyProjector4D(cssW, cssH, info, vs);
+    const proj = createPolyProjector4D(cssW, cssH, info, vs, { screensaverFit: Boolean(appState.screensaverActive) });
     drawPolyTesseractWireframe(ctx, proj, info, theme);
 
     const focus4D = (playerCell >= 0 && playerCell < info.total)
@@ -7187,61 +8207,84 @@
     }
 
     // 1. Open corridor edges (clean single-pass depth-sorted thin lines)
-    const edges = [];
-    for (let i = 0; i < info.prismEdges.length; i++) {
-      const pe = info.prismEdges[i];
-      if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, pe.id != null ? pe.id : i)) continue;
-      const cid = pe.a;
-      const nid = pe.b;
-      const p0 = pts[cid];
-      const p1 = pts[nid];
-      if (!p0 || !p1) continue;
-      const isTemporal = pe.kind === 'temporal';
-      const tA = polyCellCoord(info, cid).t;
-      const tB = polyCellCoord(info, nid).t;
+    const wireOpacity = getWireOpacity(vs);
+    if (wireOpacity > 0.005) {
+      const edges = [];
+      const localScale = clamp(wireOpacity / 0.60, 0, 1);
+      const xrayMix = smoothstep((wireOpacity - 0.60) / 0.40);
+      const noFocusScale = wireOpacity <= 0.75
+        ? (wireOpacity / 0.75)
+        : lerp(1.0, 1.45, (wireOpacity - 0.75) / 0.25);
 
-      let alpha = isTemporal ? 0.56 : 0.28;
-      if (focus4D) {
-        const da = focus4D.has(cid);
-        const db = focus4D.has(nid);
-        const vis = visitedSet.has(cid) || visitedSet.has(nid);
-        if (da || db || vis) alpha = isTemporal ? 0.85 : 0.56;
-        else alpha = isTemporal ? 0.22 : 0.10;
-      } else if (tA === activeT || tB === activeT) {
-        alpha = isTemporal ? 0.68 : 0.42;
+      for (let i = 0; i < info.prismEdges.length; i++) {
+        const pe = info.prismEdges[i];
+        if (!isPolyEdgeOpen(edgeOpen, info.prismEdges, pe.id != null ? pe.id : i)) continue;
+        const cid = pe.a;
+        const nid = pe.b;
+        const p0 = pts[cid];
+        const p1 = pts[nid];
+        if (!p0 || !p1) continue;
+        const isTemporal = pe.kind === 'temporal';
+        const tA = polyCellCoord(info, cid).t;
+        const tB = polyCellCoord(info, nid).t;
+
+        let alpha = isTemporal ? 0.56 : 0.28;
+        if (focus4D) {
+          const da = focus4D.has(cid);
+          const db = focus4D.has(nid);
+          const vis = visitedSet.has(cid) || visitedSet.has(nid);
+          const fullAlpha = isTemporal ? 0.85 : 0.56;
+          if (da || db || vis) alpha = fullAlpha;
+          else alpha = isTemporal ? 0.22 : 0.10;
+          alpha = localScale * lerp(alpha, Math.max(alpha, fullAlpha), xrayMix);
+        } else {
+          if (tA === activeT || tB === activeT) {
+            alpha = isTemporal ? 0.68 : 0.42;
+          }
+          alpha = clamp(alpha * noFocusScale, 0, 0.96);
+        }
+
+        const zoneA = getZoneTint(appState, cid);
+        const zoneB = getZoneTint(appState, nid);
+        if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) alpha *= 0.25;
+        else if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) alpha = Math.max(alpha, 0.78 * clamp(wireOpacity / 0.5, 0, 1));
+
+        edges.push({
+          a: p0,
+          b: p1,
+          camZ: (p0.camZ + p1.camZ) * 0.5,
+          color: (zoneA && zoneA.focused) ? zoneA.rgb
+            : (zoneB && zoneB.focused) ? zoneB.rgb
+            : isTemporal ? blendRgb(pastRgb, futureRgb, (Math.min(tA, tB) + 0.5) / Math.max(1, info.sizeT - 0.5))
+            : getEraRgb(tA, info.sizeT, theme.isLight),
+          alpha,
+          width: isTemporal ? 1.55 : 0.95,
+        });
       }
+      edges.sort((p, q) => p.camZ - q.camZ);
+      const autoLod4D = info.total >= 120;
+      const minEZ = autoLod4D && edges.length > 0 ? edges[0].camZ : 0;
+      const maxEZ = autoLod4D && edges.length > 0 ? edges[edges.length - 1].camZ : 1;
+      const spanEZ = Math.max(0.01, maxEZ - minEZ);
 
-      const zoneA = getZoneTint(appState, cid);
-      const zoneB = getZoneTint(appState, nid);
-      if (zoneA && zoneB && zoneA.dimmed && zoneB.dimmed) alpha *= 0.25;
-      else if ((zoneA && zoneA.focused) || (zoneB && zoneB.focused)) alpha = Math.max(alpha, 0.78);
-
-      edges.push({
-        a: p0,
-        b: p1,
-        camZ: (p0.camZ + p1.camZ) * 0.5,
-        color: (zoneA && zoneA.focused) ? zoneA.rgb
-          : (zoneB && zoneB.focused) ? zoneB.rgb
-          : isTemporal ? blendRgb(pastRgb, futureRgb, (Math.min(tA, tB) + 0.5) / Math.max(1, info.sizeT - 0.5))
-          : getEraRgb(tA, info.sizeT, theme.isLight),
-        alpha,
-        width: isTemporal ? 1.55 : 0.95,
-      });
+      ctx.save();
+      for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        let a = e.alpha;
+        if (autoLod4D) {
+          const df = clamp((e.camZ - minEZ) / spanEZ, 0, 1);
+          a *= lerp(0.36, 1.0, smoothstep(df / 0.58));
+        }
+        if (a <= 0.03) continue;
+        ctx.strokeStyle = rgbStr(e.color, a);
+        ctx.lineWidth = e.width;
+        ctx.beginPath();
+        ctx.moveTo(e.a.sx, e.a.sy);
+        ctx.lineTo(e.b.sx, e.b.sy);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    edges.sort((p, q) => p.camZ - q.camZ);
-
-    ctx.save();
-    for (let i = 0; i < edges.length; i++) {
-      const e = edges[i];
-      if (e.alpha <= 0.03) continue;
-      ctx.strokeStyle = rgbStr(e.color, e.alpha);
-      ctx.lineWidth = e.width;
-      ctx.beginPath();
-      ctx.moveTo(e.a.sx, e.a.sy);
-      ctx.lineTo(e.b.sx, e.b.sy);
-      ctx.stroke();
-    }
-    ctx.restore();
 
     // 2. Depth-sorted 4D cell nodes & entities
     items.sort((a, b) => a.pt.camZ - b.pt.camZ);
@@ -7253,8 +8296,8 @@
       const { cid, baseIdx, z, t, pt } = items[i];
       const state = cellStates ? cellStates[cid] : 0;
       const isPlayer = cid === playerCell;
-      const isGoal = cid === goalCell;
-      const isStart = cid === startCell;
+      const isGoal = Boolean(player && player.active && !player.goalHidden) && cid === goalCell;
+      const isStart = Boolean(player && player.active && (player.moves || 0) > 0 && cid !== playerCell) && cid === startCell;
       const isActive = cid === activeCell;
       const isHighlight = highlightSet.has(cid);
       const isVisited = visitedSet.has(cid);
@@ -7331,16 +8374,26 @@
       const fState = gCtx.fogState(cid);
       const fEnt = gCtx.fogEntityFactor(cid);
       const er = Math.max(4.5, baseR * 1.25);
+      if (gCtx.sealedSet && gCtx.sealedSet.has(cid) && fState > 0) drawSealedMark4D(ctx, pt.sx, pt.sy, er * 0.92, 0.78, theme.isLight);
       if (gCtx.chalkSet && gCtx.chalkSet.has(cid) && fState > 0) drawChalkDiamond(ctx, pt.sx, pt.sy, er * 0.9, theme.isLight);
       if (gCtx.echoHint) {
-        if (isPlayer) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
+        if (isPlayer) {
+          drawEchoRing(ctx, pt.sx, pt.sy, er * 1.35, pulse, theme.isLight, true);
+          if (pts[gCtx.echoHint.nextCell]) drawEchoRiftChevron(ctx, pt, pts[gCtx.echoHint.nextCell], er * 1.25, pulse, theme.isLight);
+        }
         if (cid === gCtx.echoHint.nextCell) drawEchoRing(ctx, pt.sx, pt.sy, er * 1.15, pulse, theme.isLight, false);
       }
-      if (isStart && !isPlayer && fState > 0) drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, 0.9 * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+      const playerActivePT = Boolean(player && player.active);
+      const solPreviewPT = Boolean(appState.showSolution && optimalCells.length > 1);
+      if ((playerActivePT ? (((player.moves || 0) > 0 || solPreviewPT) && !isPlayer) : solPreviewPT) && cid === startCell && fState > 0) {
+        drawEntityAtScreen(ctx, pt, er, 'start', {}, theme, (playerActivePT ? 0.82 : 0.96) * (gCtx.fogEnabled ? gCtx.fogCellFactor(cid) : 1));
+      }
       if (gCtx.waystoneCells.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'waystone', {}, theme, fEnt);
       if (hasPotion && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'potion', {}, theme, fEnt);
       if (hasEnemy && fEnt > 0.01) drawEntityAtScreen(ctx, pt, er, 'enemy', { enemy: enemyByCell.get(cid) }, theme, fEnt);
-      if (isGoal) drawEntityAtScreen(ctx, pt, er * 1.15, 'goal', { locked: gCtx.goalLocked }, theme, gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1.0);
+      if ((playerActivePT ? !player.goalHidden : solPreviewPT) && cid === goalCell) {
+        drawEntityAtScreen(ctx, pt, er * 1.15, 'goal', { locked: playerActivePT && gCtx.goalLocked }, theme, gCtx.fogEnabled ? Math.max(0.42, gCtx.fogCellFactor(cid)) : 1.0);
+      }
       if (gCtx.ghostCell === cid) drawEntityAtScreen(ctx, pt, er, 'ghost', {}, theme, 1.0);
       if (isPlayer) {
         const [bx, by, bz, bt] = proj.cellWorld4D(baseIdx, z, t);
@@ -7356,7 +8409,12 @@
       }
     }
 
-    // 3b. Route comparison optimal tour (emerald, dashed)
+    // 3b. 4D Time-Ribbon (last 12 visitedCells across T layers)
+    if (visitedOrder.length >= 2) {
+      drawTimeRibbon4D(ctx, visitedOrder, (cid) => pts[cid], theme.isLight);
+    }
+
+    // 3c. Route comparison optimal tour (emerald, dashed)
     if (gCtx.compareRouteCells) {
       const tour = gCtx.compareRouteCells;
       ctx.save();
@@ -7379,21 +8437,15 @@
 
     // 3. 4D BFS Optimal Solution spline
     if (appState.showSolution && optimalCells.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = rgbStr(solRgb, 0.95);
-      ctx.lineWidth = 2.6;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i < optimalCells.length; i++) {
-        const p = pts[optimalCells[i]];
-        if (!p) continue;
-        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
-        else ctx.lineTo(p.sx, p.sy);
-      }
-      ctx.stroke();
-      ctx.restore();
+      drawEmeraldSolutionSpline(ctx, () => {
+        let started = false;
+        for (let i = 0; i < optimalCells.length; i++) {
+          const p = pts[optimalCells[i]];
+          if (!p) continue;
+          if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+          else ctx.lineTo(p.sx, p.sy);
+        }
+      }, 2.6, 1.0, theme.isLight);
     }
 
     // HUD labels (bottom-left stacked cleanly to clear floating #hyper4d-toolbar)
@@ -7447,7 +8499,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, info.total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalSet = getOptimalSet(getOptimalPath(appState));
     const activeCell = appState.activeCell != null ? appState.activeCell : -1;
@@ -7482,7 +8534,9 @@
       if (zTint) fill = zTint;
       const hTint = getHeatmapTint(appState, cid, theme.isLight);
       if (hTint) fill = hTint;
-      if (optimalSet.has(cid)) fill = 'rgba(251,191,36,0.28)';
+      if (appState.showSolution && optimalSet.has(cid)) {
+        fill = theme.isLight ? 'rgba(4, 120, 87, 0.14)' : 'rgba(52, 211, 153, 0.14)';
+      }
       if (highlightSet.has(cid) || cid === activeCell) fill = rgbStr(parseColorToRgb(theme.active), 0.36);
 
       ctx.beginPath();
@@ -7534,6 +8588,29 @@
       ctx.stroke();
     }
     ctx.restore();
+
+    // BFS solution path on this polygonal slice
+    const polyOptCells = getOptimalPath(appState);
+    if (appState.showSolution && polyOptCells.length > 1) {
+      drawEmeraldSolutionSpline(ctx, () => {
+        let drawing = false;
+        for (let i = 0; i < polyOptCells.length; i++) {
+          const cid = polyOptCells[i];
+          if (cid < 0 || cid >= info.total) { drawing = false; continue; }
+          const pc = polyCellCoord(info, cid);
+          const wv = planeId === 'xyt' ? pc.t : pc.z;
+          const hv = planeId === 'xyt' ? pc.z : pc.t;
+          if (wv === sliceW && hv === sliceH && info.baseCells[pc.baseIdx]) {
+            const sx = ox + info.baseCells[pc.baseIdx].center.x * scale;
+            const sy = oy + info.baseCells[pc.baseIdx].center.y * scale;
+            if (!drawing) { ctx.moveTo(sx, sy); drawing = true; }
+            else ctx.lineTo(sx, sy);
+          } else {
+            drawing = false;
+          }
+        }
+      }, clamp(info.cellRadius * scale * 0.24, 2.0, 4.5), 1.0, theme.isLight);
+    }
 
     // Route comparison optimal tour on this polygonal slice
     if (gCtxPS.compareRouteCells) {
@@ -7613,12 +8690,15 @@
         if (cid === playerCell) drawEchoRing(ctx, sx, sy, r * 1.25, pulsePS, theme.isLight, true);
         if (cid === gCtxPS.echoHint.nextCell) drawEchoRing(ctx, sx, sy, r * 1.1, pulsePS, theme.isLight, false);
       }
+      const playerActivePS = Boolean(player && player.active);
+      const solPreviewPS = Boolean(appState.showSolution && polyOptCells.length > 1);
       if (cid === playerCell) drawEntityAtScreen(ctx, pt, r * 1.1, 'player', { player }, theme, 1);
-      else if (cid === goalCell && fState > 0) drawEntityAtScreen(ctx, pt, r, 'goal', { locked: gCtxPS.goalLocked }, theme, gCtxPS.fogEnabled ? Math.max(0.45, gCtxPS.fogCellFactor(cid)) : 1);
+      else if ((playerActivePS ? !player.goalHidden : solPreviewPS) && cid === goalCell && fState > 0) drawEntityAtScreen(ctx, pt, r, 'goal', { locked: playerActivePS && gCtxPS.goalLocked }, theme, gCtxPS.fogEnabled ? Math.max(0.45, gCtxPS.fogCellFactor(cid)) : 1);
       else if (gCtxPS.waystoneCells.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, r, 'waystone', {}, theme, fEnt);
       else if (enemyByCell.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, r, 'enemy', { enemy: enemyByCell.get(cid), kind: getEnemyKind(enemyByCell.get(cid)) }, theme, fEnt);
       else if (potionCells.has(cid) && fEnt > 0.01) drawEntityAtScreen(ctx, pt, r, 'potion', {}, theme, fEnt);
-      else if (cid === startCell && fState > 0) drawEntityAtScreen(ctx, pt, r * 0.85, 'start', {}, theme, gCtxPS.fogEnabled ? gCtxPS.fogCellFactor(cid) : 1);
+      else if ((playerActivePS ? ((player.moves || 0) > 0 || solPreviewPS) : solPreviewPS) && cid === startCell && fState > 0) drawEntityAtScreen(ctx, pt, r * 0.88, 'start', {}, theme, (gCtxPS.fogEnabled ? gCtxPS.fogCellFactor(cid) : 1) * (playerActivePS ? 0.82 : 0.96));
+      if (gCtxPS.sealedSet && gCtxPS.sealedSet.has(cid) && fState > 0) drawSealedMark4D(ctx, sx, sy, r * 0.9, 0.78, theme.isLight);
       if (gCtxPS.ghostCell === cid) drawEntityAtScreen(ctx, pt, r, 'ghost', {}, theme, 1);
     }
 
@@ -7795,7 +8875,7 @@
     const player = appState.player;
     const playerCell = (player && player.active && player.posCell != null) ? player.posCell : -1;
     const { startCell, goalCell } = getStartGoal(appState, total);
-    const { enemyByCell, potionCells, visitedSet } = buildEntityLookup(player);
+    const { enemyByCell, potionCells, visitedSet, visitedOrder } = buildEntityLookup(player);
     const highlightSet = getHighlightSet(appState);
     const optimalCells = getOptimalPath(appState);
     const activeCell = appState.activeCell != null ? appState.activeCell : -1;
@@ -7903,27 +8983,21 @@
 
     // 2. BFS Solution path on this slice
     if (appState.showSolution && optimalCells.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = theme.active;
-      ctx.lineWidth = Math.max(2, cellSize * 0.14);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      let drawing = false;
-      ctx.beginPath();
-      for (let i = 0; i < optimalCells.length; i++) {
-        const c = cellToCoord(optimalCells[i], w, h, d);
-        const cv = [c.x, c.y, c.z, c.t];
-        if (cv[plane.wAxis] === sliceW && cv[plane.hAxis] === sliceH) {
-          const sx = ox + (cv[plane.uAxis] + 0.5) * cellSize;
-          const sy = oy + (cv[plane.vAxis] + 0.5) * cellSize;
-          if (!drawing) { ctx.moveTo(sx, sy); drawing = true; }
-          else ctx.lineTo(sx, sy);
-        } else {
-          drawing = false;
+      drawEmeraldSolutionSpline(ctx, () => {
+        let drawing = false;
+        for (let i = 0; i < optimalCells.length; i++) {
+          const c = cellToCoord(optimalCells[i], w, h, d);
+          const cv = [c.x, c.y, c.z, c.t];
+          if (cv[plane.wAxis] === sliceW && cv[plane.hAxis] === sliceH) {
+            const sx = ox + (cv[plane.uAxis] + 0.5) * cellSize;
+            const sy = oy + (cv[plane.vAxis] + 0.5) * cellSize;
+            if (!drawing) { ctx.moveTo(sx, sy); drawing = true; }
+            else ctx.lineTo(sx, sy);
+          } else {
+            drawing = false;
+          }
         }
-      }
-      ctx.stroke();
-      ctx.restore();
+      }, clamp(cellSize * 0.14, 2.0, 4.5), 1.0, theme.isLight);
     }
 
     // 2b. Route comparison optimal tour on this slice
@@ -8051,23 +9125,36 @@
       if (np) drawEchoRing(ctx, np.sx, np.sy, cellSize * 0.30, pulseS2, theme.isLight, false);
     }
 
-    const startPt = centerOf(startCell);
+    const playerActiveS2 = Boolean(player && player.active);
+    if (gCtxS2.sealedSet && gCtxS2.sealedSet.size > 0) {
+      gCtxS2.sealedSet.forEach((cid) => {
+        if (gCtxS2.fogEnabled && gCtxS2.fogState(cid) === 0) return;
+        const pt = centerOf(cid);
+        if (pt) drawSealedMark4D(ctx, pt.sx, pt.sy, cellSize * 0.28, 0.78, theme.isLight);
+      });
+    }
+    const solPreviewS2 = Boolean(appState.showSolution && optimalCells.length > 1);
+    const showStartS2 = playerActiveS2
+      ? (((player.moves || 0) > 0 || solPreviewS2) && startCell !== playerCell)
+      : solPreviewS2;
+    const showGoalS2 = playerActiveS2 ? !player.goalHidden : solPreviewS2;
+    const startPt = showStartS2 ? centerOf(startCell) : null;
     if (startPt && (!gCtxS2.fogEnabled || gCtxS2.fogState(startCell) > 0)) {
-      drawEntityAtScreen(ctx, startPt, cellSize * 0.28, 'start', {}, theme, gCtxS2.fogEnabled ? gCtxS2.fogCellFactor(startCell) : 1.0);
+      drawEntityAtScreen(ctx, startPt, cellSize * 0.28, 'start', {}, theme, (gCtxS2.fogEnabled ? gCtxS2.fogCellFactor(startCell) : 1.0) * (playerActiveS2 ? 0.82 : 0.96));
     }
 
-    const goalPt = centerOf(goalCell);
+    const goalPt = showGoalS2 ? centerOf(goalCell) : null;
     if (goalPt && (!gCtxS2.fogEnabled || gCtxS2.fogState(goalCell) > 0)) {
-      drawEntityAtScreen(ctx, goalPt, cellSize * 0.3, 'goal', { locked: gCtxS2.goalLocked }, theme, gCtxS2.fogEnabled ? Math.max(0.45, gCtxS2.fogCellFactor(goalCell)) : 1.0);
-    } else if (goalCell >= 0 && goalCell < total) {
+      drawEntityAtScreen(ctx, goalPt, cellSize * 0.3, 'goal', { locked: playerActiveS2 && gCtxS2.goalLocked }, theme, gCtxS2.fogEnabled ? Math.max(0.45, gCtxS2.fogCellFactor(goalCell)) : 1.0);
+    } else if (showGoalS2 && goalCell >= 0 && goalCell < total) {
       const gc = cellToCoord(goalCell, w, h, d);
       const gv = [gc.x, gc.y, gc.z, gc.t];
       ctx.save();
       ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillStyle = gCtxS2.goalLocked ? (theme.isLight ? '#475569' : 'rgba(148, 163, 184, 0.85)') : (theme.isLight ? '#b45309' : 'rgba(251,191,36,0.85)');
+      ctx.fillStyle = (playerActiveS2 && gCtxS2.goalLocked) ? (theme.isLight ? '#475569' : 'rgba(148, 163, 184, 0.85)') : (theme.isLight ? '#92400e' : 'rgba(251,191,36,0.85)');
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
-      ctx.fillText(`★ ${plane.hName}${gv[plane.hAxis]} ${plane.wName}${gv[plane.wAxis]}`, ox + gridW, Math.max(6, oy - headerH + 4));
+      ctx.fillText(`◆ ${plane.hName}${gv[plane.hAxis]} ${plane.wName}${gv[plane.wAxis]}`, ox + gridW, Math.max(6, oy - headerH + 4));
       ctx.restore();
     }
 
@@ -8249,6 +9336,9 @@
     };
 
     const onPointerLeave = () => {
+      if (!vs.dragState) {
+        canvas.style.cursor = '';
+      }
       if (vs.hoverTargetCell !== -1) {
         vs.hoverTargetCell = -1;
         if (typeof onRequestRender === 'function') onRequestRender();
@@ -8314,6 +9404,8 @@
     createViewState,
     cancelTransition,
     setViewMode,
+    setExplodeSpacing,
+    setWireOpacity,
     setMorphH,
     setMorphSweeping,
     setInnerMode,

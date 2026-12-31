@@ -2,8 +2,6 @@ package maze
 
 import (
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"strings"
 )
 
@@ -404,88 +402,4 @@ func ReplayHyper4DWalls(res *GenerationResult) ([]uint8, error) {
 		}
 	}
 	return walls, nil
-}
-
-// grad4Table contains the 32 canonical 4D gradient vectors pointing to the
-// midpoints of the edges of a tesseract (all permutations of (±1, ±1, ±1, 0)).
-var grad4Table = [32][4]float64{
-	{0, 1, 1, 1}, {0, 1, 1, -1}, {0, 1, -1, 1}, {0, 1, -1, -1},
-	{0, -1, 1, 1}, {0, -1, 1, -1}, {0, -1, -1, 1}, {0, -1, -1, -1},
-	{1, 0, 1, 1}, {1, 0, 1, -1}, {1, 0, -1, 1}, {1, 0, -1, -1},
-	{-1, 0, 1, 1}, {-1, 0, 1, -1}, {-1, 0, -1, 1}, {-1, 0, -1, -1},
-	{1, 1, 0, 1}, {1, 1, 0, -1}, {1, -1, 0, 1}, {1, -1, 0, -1},
-	{-1, 1, 0, 1}, {-1, 1, 0, -1}, {-1, -1, 0, 1}, {-1, -1, 0, -1},
-	{1, 1, 1, 0}, {1, 1, -1, 0}, {1, -1, 1, 0}, {1, -1, -1, 0},
-	{-1, 1, 1, 0}, {-1, 1, -1, 0}, {-1, -1, 1, 0}, {-1, -1, -1, 0},
-}
-
-// noise4D implements a deterministic 4D Perlin gradient noise generator
-// for topographic weights inside 4D spacetime hypercube mazes.
-type noise4D struct {
-	perm [512]int
-}
-
-func newNoise4D(rng *rand.Rand) *noise4D {
-	var p [256]int
-	for i := range p {
-		p[i] = i
-	}
-	rng.Shuffle(len(p), func(i, j int) {
-		p[i], p[j] = p[j], p[i]
-	})
-	n := &noise4D{}
-	for i := 0; i < 512; i++ {
-		n.perm[i] = p[i&255]
-	}
-	return n
-}
-
-func grad4(hash int, x, y, z, t float64) float64 {
-	g := grad4Table[hash&31]
-	return g[0]*x + g[1]*y + g[2]*z + g[3]*t
-}
-
-func (n *noise4D) sample(x, y, z, t float64) float64 {
-	xi := int(math.Floor(x)) & 255
-	yi := int(math.Floor(y)) & 255
-	zi := int(math.Floor(z)) & 255
-	ti := int(math.Floor(t)) & 255
-
-	xf := x - math.Floor(x)
-	yf := y - math.Floor(y)
-	zf := z - math.Floor(z)
-	tf := t - math.Floor(t)
-
-	u := fade(xf)
-	v := fade(yf)
-	w := fade(zf)
-	s := fade(tf)
-
-	// Interpolate across the 16 corners of the unit 4D hypercube.
-	var c [16]float64
-	for mask := 0; mask < 16; mask++ {
-		dx := mask & 1
-		dy := (mask >> 1) & 1
-		dz := (mask >> 2) & 1
-		dt := (mask >> 3) & 1
-		h := n.perm[n.perm[n.perm[n.perm[xi+dx]+yi+dy]+zi+dz]+ti+dt]
-		c[mask] = grad4(h, xf-float64(dx), yf-float64(dy), zf-float64(dz), tf-float64(dt))
-	}
-
-	var xLerp [8]float64
-	for i := 0; i < 8; i++ {
-		xLerp[i] = lerp(c[i*2], c[i*2+1], u)
-	}
-	var yLerp [4]float64
-	for i := 0; i < 4; i++ {
-		yLerp[i] = lerp(xLerp[i*2], xLerp[i*2+1], v)
-	}
-	zLerp0 := lerp(yLerp[0], yLerp[1], w)
-	zLerp1 := lerp(yLerp[2], yLerp[3], w)
-	return lerp(zLerp0, zLerp1, s)
-}
-
-func (n *noise4D) fbm(x, y, z, t float64) float64 {
-	// 2-octave fractal Brownian motion for smooth 4D ridges and spacetime tunnels.
-	return 0.65*n.sample(x, y, z, t) + 0.35*n.sample(x*2.1+7.3, y*2.1-3.1, z*2.1+5.7, t*2.1-4.3)
 }

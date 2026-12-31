@@ -120,6 +120,24 @@
       description: 'Clear a maze with 1,000 or more cells.',
       icon: '⬢',
     },
+    {
+      id: 'guardian_slain',
+      title: 'Bane of the Minotaur',
+      description: 'Defeat the wandering Minotaur Guardian.',
+      icon: '♛',
+    },
+    {
+      id: 'codex_half',
+      title: 'Keeper of Lore',
+      description: 'Unlock 12 entries in the Algorithm Codex.',
+      icon: '📜',
+    },
+    {
+      id: 'codex_all',
+      title: 'Grand Archivist',
+      description: 'Unlock all 24 entries in the Algorithm Codex.',
+      icon: '🏛',
+    },
   ];
 
   const MILESTONE_MAP = new Map(MILESTONE_DEFS.map((m) => [m.id, m]));
@@ -153,6 +171,7 @@
       actionSolves: 0,
       actionDefeats: 0,
       enemiesDefeated: 0,
+      guardiansSlain: 0,
       potionsCollected: 0,
       highestRpgLevel: 0,
       currentWinStreak: 0,
@@ -202,6 +221,12 @@
       byAlgorithm: {},
       recentRuns: [],
       unlockedMilestones: {},
+      codexUnlocked: {},
+      hunt: {
+        bestFloor: 0,
+        bestScore: 0,
+        runs: 0,
+      },
     };
   }
 
@@ -577,8 +602,40 @@
       }
     }
 
+    if (isPlainObject(raw.codexUnlocked)) {
+      for (const [algoId, val] of Object.entries(raw.codexUnlocked)) {
+        if (!algoId || !val) continue;
+        const ts = typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.round(val) : 1;
+        base.codexUnlocked[algoId] = ts;
+      }
+    }
+
+    // Automatic backfill of codexUnlocked from existing byAlgorithm[id].solves > 0
+    for (const [algoId, bucket] of Object.entries(base.byAlgorithm)) {
+      if (!algoId || algoId === 'unknown') continue;
+      if (bucket && bucket.solves > 0 && !base.codexUnlocked[algoId]) {
+        base.codexUnlocked[algoId] = bucket.lastAt > 0 ? bucket.lastAt : 1;
+      }
+    }
+
+    if (isPlainObject(raw.hunt)) {
+      base.hunt = {
+        bestFloor: Math.max(0, Math.round(toFiniteNumber(raw.hunt.bestFloor, 0))),
+        bestScore: Math.max(0, Math.round(toFiniteNumber(raw.hunt.bestScore, 0))),
+        runs: Math.max(0, Math.round(toFiniteNumber(raw.hunt.runs, 0))),
+      };
+    }
+
     if (isV1) {
       backfillFromV1(base, raw.totals);
+    }
+
+    // Re-check codex backfill in case V1 migration populated byAlgorithm
+    for (const [algoId, bucket] of Object.entries(base.byAlgorithm)) {
+      if (!algoId || algoId === 'unknown') continue;
+      if (bucket && bucket.solves > 0 && !base.codexUnlocked[algoId]) {
+        base.codexUnlocked[algoId] = bucket.lastAt > 0 ? bucket.lastAt : 1;
+      }
     }
 
     base.version = SCHEMA_VERSION;
@@ -873,6 +930,7 @@
     const waystonesTotal = getWaystoneTotal(player, summary);
     const waystonesFound = getWaystoneFound(player, summary);
     const enemiesDefeated = getEnemiesDefeated(player, summary);
+    const guardianSlain = Boolean((summary && summary.guardianSlain) || (player && player.guardianSlain));
     const potionsCollected = getPotionsCollected(player, summary);
     const level = getPlayerLevel(player, summary);
     const fogRadius = getFogRadius(player);
@@ -913,6 +971,7 @@
       waystonesTotal,
       waystonesFound,
       enemiesDefeated,
+      guardianSlain,
       potionsCollected,
       level,
       fogRadius,
@@ -1020,7 +1079,9 @@
       'byTopology' in parsed ||
       'byAlgorithm' in parsed ||
       'recentRuns' in parsed ||
-      'unlockedMilestones' in parsed
+      'unlockedMilestones' in parsed ||
+      'codexUnlocked' in parsed ||
+      'hunt' in parsed
     );
     if (!hasKnownKey) {
       return { ok: false, error: 'JSON does not contain recognizable Minotaur profile fields.' };
@@ -1148,6 +1209,7 @@
     for (const topo of topos) {
       const topoId = typeof topo === 'string' ? topo : topo.id;
       const topoName = typeof topo === 'string' ? topo : (topo.name || topo.id);
+      const dim = (typeof topo === 'object' && topo && topo.dimension) ? topo.dimension : Number(topologyDimension(topoId));
       const isSquare = topoId === 'square';
       const cells = [];
 
@@ -1155,7 +1217,32 @@
         const algoId = typeof algo === 'string' ? algo : algo.id;
         const algoName = typeof algo === 'string' ? algo : (algo.name || algo.id);
         const gridOnly = typeof algo === 'object' && algo ? Boolean(algo.gridOnly) : false;
-        const compatible = isSquare || !gridOnly;
+        const minDimension = typeof algo === 'object' && algo && Number.isFinite(Number(algo.minDimension)) ? Number(algo.minDimension) : 0;
+        const allowedTopologies = typeof algo === 'object' && algo && Array.isArray(algo.allowedTopologies) ? algo.allowedTopologies : null;
+
+        let compatible = true;
+        let incompatibleReason = '';
+        if (gridOnly && !isSquare) {
+          compatible = false;
+          incompatibleReason = 'Square grid only';
+        } else if (allowedTopologies && allowedTopologies.length > 0 && !allowedTopologies.includes(topoId)) {
+          compatible = false;
+          if (allowedTopologies.length === 1 && allowedTopologies[0] === 'hyper4d') {
+            incompatibleReason = '4D Hypercube only';
+          } else {
+            const allowedNames = allowedTopologies.map((id) => {
+              const found = topos.find((t) => (typeof t === 'string' ? t : t.id) === id);
+              return (found && typeof found === 'object' && found.name) ? found.name : id;
+            });
+            incompatibleReason = `${allowedNames.join(', ')} only`;
+          }
+        } else if (minDimension > 0 && dim < minDimension) {
+          compatible = false;
+          if (minDimension === 4) incompatibleReason = '4D only';
+          else if (minDimension === 3) incompatibleReason = '3D & 4D only';
+          else incompatibleReason = `${minDimension}D+ only`;
+        }
+
         const entry = compatible ? (profile.atlas[`${topoId}::${algoId}`] || null) : null;
 
         if (compatible) {
@@ -1169,6 +1256,7 @@
           algorithm: algoId,
           algorithmName: algoName,
           compatible,
+          incompatibleReason,
           entry,
         });
       }
@@ -1176,7 +1264,7 @@
       grid.push({
         topology: topoId,
         topologyName: topoName,
-        dimension: (typeof topo === 'object' && topo && topo.dimension) ? topo.dimension : Number(topologyDimension(topoId)),
+        dimension: dim,
         cells,
       });
     }
@@ -1263,6 +1351,12 @@
     } else if (profile.recentRuns.some((r) => r && r.outcome === 'solved' && r.cellCount >= 1000)) {
       unlockMilestone('grand_architect', now, newlyUnlocked);
     }
+    if ((runMetrics && runMetrics.guardianSlain) || t.guardiansSlain >= 1) {
+      unlockMilestone('guardian_slain', now, newlyUnlocked);
+    }
+    const codexCount = Object.keys(profile.codexUnlocked).length;
+    if (codexCount >= 12) unlockMilestone('codex_half', now, newlyUnlocked);
+    if (codexCount >= 24) unlockMilestone('codex_all', now, newlyUnlocked);
   }
 
   function updateBucketForRun(bucket, m, now) {
@@ -1302,6 +1396,7 @@
         isNewBest: false,
         prevBestMs: profile.personalBests[key] ? profile.personalBests[key].bestMs : null,
         newMilestones: [],
+        newlyUnlockedCodex: null,
         entry: profile.personalBests[key] || null,
       };
     }
@@ -1323,6 +1418,7 @@
     t.totalWaystonesCollected += m.waystonesFound;
     t.totalBacktracks += m.backtracks;
     t.enemiesDefeated += m.enemiesDefeated;
+    if (m.guardianSlain) t.guardiansSlain += 1;
     t.potionsCollected += m.potionsCollected;
     if (m.level > t.highestRpgLevel) t.highestRpgLevel = m.level;
 
@@ -1395,6 +1491,7 @@
         isNewBest: false,
         prevBestMs: profile.personalBests[key] ? profile.personalBests[key].bestMs : null,
         newMilestones: newlyUnlocked,
+        newlyUnlockedCodex: null,
         entry: profile.personalBests[key] || null,
         key,
       };
@@ -1537,6 +1634,13 @@
     if (m.waystonesFound >= 2 && m.efficiencyPct >= 98) t.waystoneOpt += 1;
     if (m.fogRadius > 0 && m.hintsUsed === 0) t.fogNoHint += 1;
 
+    // Codex unlock on first solve of an algorithm
+    let newlyUnlockedCodex = null;
+    if (m.algorithm && m.algorithm !== 'unknown' && !profile.codexUnlocked[m.algorithm]) {
+      profile.codexUnlocked[m.algorithm] = now;
+      newlyUnlockedCodex = m.algorithm;
+    }
+
     evaluateMilestones(now, newlyUnlocked, m);
     save();
 
@@ -1544,6 +1648,7 @@
       isNewBest,
       prevBestMs,
       newMilestones: newlyUnlocked,
+      newlyUnlockedCodex,
       entry: pbEntry,
       key,
     };
@@ -1889,6 +1994,56 @@
     return null;
   }
 
+  function isCodexUnlocked(id) {
+    ensureLoaded();
+    if (!id) return false;
+    return Boolean(profile.codexUnlocked[id]);
+  }
+
+  function getCodexUnlockedMap() {
+    ensureLoaded();
+    return Object.assign({}, profile.codexUnlocked);
+  }
+
+  function getCodexCount() {
+    ensureLoaded();
+    return Object.keys(profile.codexUnlocked).length;
+  }
+
+  function recordHuntRun(floor, score) {
+    ensureLoaded();
+    const safeFloor = Math.max(0, Math.round(toFiniteNumber(floor, 0)));
+    const safeScore = Math.max(0, Math.round(toFiniteNumber(score, 0)));
+    if (!isPlainObject(profile.hunt)) {
+      profile.hunt = { bestFloor: 0, bestScore: 0, runs: 0 };
+    }
+    const prevBestFloor = profile.hunt.bestFloor;
+    const prevBestScore = profile.hunt.bestScore;
+    profile.hunt.runs += 1;
+    if (safeFloor > profile.hunt.bestFloor) profile.hunt.bestFloor = safeFloor;
+    if (safeScore > profile.hunt.bestScore) profile.hunt.bestScore = safeScore;
+    save();
+    return {
+      bestFloor: profile.hunt.bestFloor,
+      bestScore: profile.hunt.bestScore,
+      runs: profile.hunt.runs,
+      isNewBestFloor: safeFloor > prevBestFloor,
+      isNewBestScore: safeScore > prevBestScore,
+    };
+  }
+
+  function getHuntStats() {
+    ensureLoaded();
+    if (!isPlainObject(profile.hunt)) {
+      profile.hunt = { bestFloor: 0, bestScore: 0, runs: 0 };
+    }
+    return {
+      bestFloor: profile.hunt.bestFloor,
+      bestScore: profile.hunt.bestScore,
+      runs: profile.hunt.runs,
+    };
+  }
+
   // Initialize on script load
   load();
 
@@ -1912,6 +2067,11 @@
     getAtlasSummary,
     getStatsSummary,
     listMilestones,
+    isCodexUnlocked,
+    getCodexUnlockedMap,
+    getCodexCount,
+    recordHuntRun,
+    getHuntStats,
     formatShareCard,
     interpolateGhost,
     interpolateParGhost,
@@ -1920,4 +2080,4 @@
       return Object.assign({}, profile.totals);
     },
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

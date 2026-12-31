@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"minotaur/internal/noisefx"
 )
 
 func generatePolyOriginShift(g *PolyGraph, rng *rand.Rand) (initialOpen []bool, initialStates []CellState, steps []Step) {
@@ -106,17 +108,13 @@ func generatePolyOriginShift(g *PolyGraph, rng *rand.Rand) (initialOpen []bool, 
 func generatePolyNoiseMST(g *PolyGraph, rng *rand.Rand) []Step {
 	n := len(g.Cells)
 	rec := NewStepRecorder(n)
-	noise := newNoise2D(rng)
-	var n3 *noise3D
-	var n4 *noise4D
+	noiseSeed := rng.Uint64()
 	scaleZ := 1.0
 	scaleT := 1.0
 	if g.Is4D {
-		n4 = newNoise4D(rng)
 		scaleZ = 4.5 / math.Max(1, g.BoundsDepth)
 		scaleT = 4.5 / math.Max(1, g.BoundsT)
 	} else if g.Is3D {
-		n3 = newNoise3D(rng)
 		scaleZ = 4.5 / math.Max(1, g.BoundsDepth)
 	}
 
@@ -139,12 +137,12 @@ func generatePolyNoiseMST(g *PolyGraph, rng *rand.Rand) []Step {
 		if g.Is4D {
 			mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
 			mt := (g.CenterT[e.A] + g.CenterT[e.B]) * 0.5 * scaleT
-			elev = n4.fbm(mx, my, mz, mt)
+			elev = noisefx.FBM4D(noisefx.Point4D{X: mx, Y: my, Z: mz, T: mt}, 2, noiseSeed)
 		} else if g.Is3D {
 			mz := (g.CenterZ[e.A] + g.CenterZ[e.B]) * 0.5 * scaleZ
-			elev = n3.fbm(mx, my, mz)
+			elev = noisefx.FBM3D(mx, my, mz, 2, noiseSeed)
 		} else {
-			elev = noise.fbm(mx, my)
+			elev = noisefx.FBM2D(mx, my, 2, noiseSeed)
 		}
 		internal = append(internal, weightedEdge{eid: i, weight: elev + 0.04*rng.Float64()})
 	}

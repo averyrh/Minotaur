@@ -8,8 +8,13 @@ import (
 
 func TestAllAlgorithmsPerfectMazeInvariants(t *testing.T) {
 	algos := ListAlgorithms()
-	if len(algos) != 20 {
-		t.Fatalf("expected 20 registered algorithms, got %d", len(algos))
+	if len(algos) != 24 {
+		t.Fatalf("expected 24 registered algorithms, got %d", len(algos))
+	}
+
+	squareTopo, ok := GetTopology(TopologySquare)
+	if !ok {
+		t.Fatal("missing square topology")
 	}
 
 	sizes := []struct {
@@ -24,6 +29,14 @@ func TestAllAlgorithmsPerfectMazeInvariants(t *testing.T) {
 	const seed uint64 = 424242
 
 	for _, algo := range algos {
+		if !algo.SupportsTopology(squareTopo) {
+			t.Run(algo.ID, func(t *testing.T) {
+				if _, err := Generate(algo.ID, 5, 5, seed); err == nil {
+					t.Fatalf("expected error for non-square algorithm %s on square grid", algo.ID)
+				}
+			})
+			continue
+		}
 		for _, sz := range sizes {
 			name := algo.ID
 			t.Run(name, func(t *testing.T) {

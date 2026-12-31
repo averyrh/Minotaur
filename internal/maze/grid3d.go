@@ -2,8 +2,6 @@ package maze
 
 import (
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"strings"
 )
 
@@ -361,86 +359,4 @@ func ReplayCube3DWalls(res *GenerationResult) ([]uint8, error) {
 		}
 	}
 	return walls, nil
-}
-
-// noise3D implements a deterministic 3D Perlin gradient noise generator
-// for topographic weights inside 3D cubic lattice mazes.
-type noise3D struct {
-	perm [512]int
-}
-
-func newNoise3D(rng *rand.Rand) *noise3D {
-	var p [256]int
-	for i := range p {
-		p[i] = i
-	}
-	rng.Shuffle(len(p), func(i, j int) {
-		p[i], p[j] = p[j], p[i]
-	})
-	n := &noise3D{}
-	for i := 0; i < 512; i++ {
-		n.perm[i] = p[i&255]
-	}
-	return n
-}
-
-func grad3(hash int, x, y, z float64) float64 {
-	h := hash & 15
-	u := x
-	if h >= 8 {
-		u = y
-	}
-	v := y
-	if h >= 4 {
-		if h == 12 || h == 14 {
-			v = x
-		} else {
-			v = z
-		}
-	}
-	if h&1 != 0 {
-		u = -u
-	}
-	if h&2 != 0 {
-		v = -v
-	}
-	return u + v
-}
-
-func (n *noise3D) sample(x, y, z float64) float64 {
-	xi := int(math.Floor(x)) & 255
-	yi := int(math.Floor(y)) & 255
-	zi := int(math.Floor(z)) & 255
-
-	xf := x - math.Floor(x)
-	yf := y - math.Floor(y)
-	zf := z - math.Floor(z)
-
-	u := fade(xf)
-	v := fade(yf)
-	w := fade(zf)
-
-	aaa := n.perm[n.perm[n.perm[xi]+yi]+zi]
-	aba := n.perm[n.perm[n.perm[xi]+yi+1]+zi]
-	aab := n.perm[n.perm[n.perm[xi]+yi]+zi+1]
-	abb := n.perm[n.perm[n.perm[xi]+yi+1]+zi+1]
-	baa := n.perm[n.perm[n.perm[xi+1]+yi]+zi]
-	bba := n.perm[n.perm[n.perm[xi+1]+yi+1]+zi]
-	bab := n.perm[n.perm[n.perm[xi+1]+yi]+zi+1]
-	bbb := n.perm[n.perm[n.perm[xi+1]+yi+1]+zi+1]
-
-	x1 := lerp(grad3(aaa, xf, yf, zf), grad3(baa, xf-1, yf, zf), u)
-	x2 := lerp(grad3(aba, xf, yf-1, zf), grad3(bba, xf-1, yf-1, zf), u)
-	y1 := lerp(x1, x2, v)
-
-	x1 = lerp(grad3(aab, xf, yf, zf-1), grad3(bab, xf-1, yf, zf-1), u)
-	x2 = lerp(grad3(abb, xf, yf-1, zf-1), grad3(bbb, xf-1, yf-1, zf-1), u)
-	y2 := lerp(x1, x2, v)
-
-	return lerp(y1, y2, w)
-}
-
-func (n *noise3D) fbm(x, y, z float64) float64 {
-	// 2-octave fractal Brownian motion for smooth 3D ridges and caverns.
-	return 0.65*n.sample(x, y, z) + 0.35*n.sample(x*2.1+7.3, y*2.1-3.1, z*2.1+5.7)
 }

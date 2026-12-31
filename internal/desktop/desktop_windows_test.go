@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"minotaur/internal/chromiumapp"
+	"minotaur/internal/webview2"
 )
 
 func TestFindWebView2DLL(t *testing.T) {
-	dllPath, err := findWebView2DLL()
+	dllPath, err := chromiumapp.FindWebView2DLL()
 	if err != nil {
-		t.Fatalf("findWebView2DLL: %v", err)
+		t.Fatalf("FindWebView2DLL: %v", err)
 	}
 	if !strings.EqualFold(filepath.Base(dllPath), "EmbeddedBrowserWebView.dll") {
 		t.Errorf("unexpected DLL name: %s", dllPath)
@@ -23,37 +26,43 @@ func TestFindWebView2DLL(t *testing.T) {
 }
 
 func TestFindChromiumBrowser(t *testing.T) {
-	browser, err := findChromiumBrowser()
+	browser, err := chromiumapp.FindChromiumBrowser()
 	if err != nil {
-		t.Fatalf("findChromiumBrowser: %v", err)
+		t.Fatalf("FindChromiumBrowser: %v", err)
 	}
 	if info, err := os.Stat(browser); err != nil || info.IsDir() {
 		t.Errorf("browser does not exist: %s (%v)", browser, err)
 	}
 }
 
-func TestParseResizeHitTest(t *testing.T) {
-	cases := []struct {
-		edge string
-		want uintptr
-		ok   bool
-	}{
-		{"w", htLeft, true},
-		{"e", htRight, true},
-		{"n", htTop, true},
-		{"nw", htTopLeft, true},
-		{"ne", htTopRight, true},
-		{"s", htBottom, true},
-		{"sw", htBottomLeft, true},
-		{"se", htBottomRight, true},
-		{"", 0, false},
-		{"center", 0, false},
-		{"NW", 0, false},
+func TestBuildWebView2Options(t *testing.T) {
+	opts := Options{
+		Title:     "Minotaur Test",
+		DataDir:   `C:\temp\minotaur`,
+		Width:     1280,
+		Height:    800,
+		MinWidth:  800,
+		MinHeight: 600,
+		Debug:     true,
+		SmokeTest: true,
 	}
-	for _, tc := range cases {
-		got, ok := parseResizeHitTest(tc.edge)
-		if ok != tc.ok || got != tc.want {
-			t.Errorf("parseResizeHitTest(%q) = (%d, %v), want (%d, %v)", tc.edge, got, ok, tc.want, tc.ok)
-		}
+	wvOpts := buildWebView2Options(opts, "http://127.0.0.1:1234", `C:\fake\EmbeddedBrowserWebView.dll`, nil)
+	if wvOpts.ClassName != windowClassName {
+		t.Fatalf("ClassName = %q, want %q", wvOpts.ClassName, windowClassName)
+	}
+	if !strings.Contains(wvOpts.BootScript, "__MINOTAUR_DESKTOP__") {
+		t.Fatalf("BootScript missing __MINOTAUR_DESKTOP__: %q", wvOpts.BootScript)
+	}
+	if wvOpts.BackgroundColor != (webview2.Color{R: 0x11, G: 0x11, B: 0x13}) {
+		t.Fatalf("BackgroundColor = %+v", wvOpts.BackgroundColor)
+	}
+	if wvOpts.CaptionColor != (webview2.Color{R: 0x18, G: 0x18, B: 0x1B}) {
+		t.Fatalf("CaptionColor = %+v", wvOpts.CaptionColor)
+	}
+	if wvOpts.IconResourceID != 1 {
+		t.Fatalf("IconResourceID = %d, want 1", wvOpts.IconResourceID)
+	}
+	if wantDir := filepath.Join(opts.DataDir, "WebView2"); wvOpts.UserDataDir != wantDir {
+		t.Fatalf("UserDataDir = %q, want %q", wvOpts.UserDataDir, wantDir)
 	}
 }

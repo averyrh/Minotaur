@@ -1,6 +1,6 @@
 # Minotaur
 
-**Minotaur** is a zero-dependency, pure-Go (`CGO_ENABLED=0`) **2D, 3D, and 4D** maze generation showcase and interactive navigator with an embedded HTML5 Canvas web interface and a **frameless native Windows desktop app**. It lets you explore **20 maze generation algorithms** across **15 tile geometries**, customize the interface with **12 live-preview themes**, inspect each algorithm's bias and optimal BFS solution, and play through completed mazes in Explore, Time Trial, or Action RPG modes.
+**Minotaur** is a zero-dependency, pure-Go (`CGO_ENABLED=0`) **2D, 3D, and 4D** maze generation showcase and interactive navigator with an embedded HTML5 Canvas web interface and a **frameless native Windows desktop app**. It lets you explore **24 maze generation algorithms** across **15 tile geometries**, customize the interface with **12 live-preview themes**, inspect each algorithm's bias and optimal BFS solution, and play through completed mazes in Explore, Time Trial, or Action RPG modes.
 
 ## Showcase
 
@@ -14,7 +14,7 @@ Explore classic and novel 2D mazes across Square, Hexagonal, Cairo Pentagonal, T
 
 ### 3D Maze Generation
 
-Navigate extruded 3D cubic lattices and polygonal prisms with interactive orbit camera controls, **Cutaway**, **Slice**, **Exploded**, and **X-Ray** views, and a live 2D cross-section slice minimap.
+Navigate extruded 3D cubic lattices and polygonal prisms with interactive orbit camera controls, **No Walls** (with adjustable wire-path opacity), **Walls**, and **Exploded** views, and a live 2D cross-section slice minimap.
 
 <!-- Add your 3D screenshot below (e.g. place it at docs/screenshots/3d-maze.png and uncomment the line) -->
 <!-- ![3D Maze Generation](docs/screenshots/3d-maze.png) -->
@@ -32,7 +32,7 @@ Traverse 4D hypercubes (tesseracts) and spacetime hyperprisms with **Time Morph*
 
 ### Desktop App (No Terminal Window)
 
-Minotaur packages as a standalone Windows executable (`dist\Minotaur.exe`) that launches directly into a frameless native window powered by Microsoft Edge WebView2 (with automatic Edge/Chrome `--app=` fallback), custom Minotaur icon, floating glass-pill window controls (`Minimize`, `Maximize/Restore`, `Close`), single-instance focus, and zero browser chrome:
+Minotaur packages as a standalone Windows executable (`dist\Minotaur.exe`) that launches directly into a frameless native window powered by Microsoft Edge WebView2 (with automatic Edge/Chrome `--app=` fallback), custom Minotaur icon, floating glass-pill window controls (`Full Screen`, `Minimize`, `Maximize/Restore`, `Close`), single-instance focus, and zero browser chrome:
 
 ```powershell
 # Build standalone dist\Minotaur.exe with embedded icon and manifest
@@ -70,7 +70,7 @@ go run ./cmd/minotaur -addr 127.0.0.1:8080 -open
 
 ## Features
 
-- **20 Maze Generation Algorithms** across **15 Topologies (2D, 3D, and 4D)** — documented in Go so each file explains intuition, mechanics, complexity, and bias.
+- **24 Maze Generation Algorithms** across **15 Topologies (2D, 3D, and 4D)** — documented in Go so each file explains intuition, mechanics, complexity, and bias.
 - **Viewing Modes & Overlays**:
   - **Duration**: Smoothly animates generation across `0.5s`–`30s` (quick presets `1s`, `3s`, `5s`, `10s`) with Play/Pause/Replay.
   - **Stepwise**: Start (`⏮`), Previous (`◀`), Next (`▶`), Finish (`⏭`), configurable step size (`1 / 5 / 25`), interactive step scrubber, and live narration in the **Current Maze** card at the top of the **Generate** drawer.
@@ -82,36 +82,40 @@ go run ./cmd/minotaur -addr 127.0.0.1:8080 -open
   - **Action**: Optional **Wide Corridors (2×)**, three pursuing enemy tiers (**Scout**, **Brute**, **Stalker**) with alert-ring sight ranges and bounded-BFS pursuit, and **Health & Leveling** RPG combat with HP, ATK, XP, level-ups, and **Health Potions**.
 - **Progression, Stats & Customization**:
   - **Daily Labyrinth** with date-seeded challenges and solve badges.
-  - **Cartographer's Journal** (`J`): Daily, Curated Studies, Atlas coverage matrix, and personal Records.
+  - **Cartographer's Journal** (`J`): Daily, Curated Studies, Atlas coverage matrix, and personal Records — plus **Endless Hunt** (`Endless Hunt ▸`) with carry-over RPG stats and floor escalation.
+  - **Algorithm Codex** (`B`): Solve mazes to unlock history, discoverer notes, mechanics, and syntax-highlighted Go implementation snippets for all 24 algorithms.
   - **Stats Dashboard** (`I`): Overview, Combat logs, Breakdown charts, Run History, and JSON profile export/import.
-  - **12 Live-Preview Themes** (`O`): Dark, Arcade, and Light palettes (*Obsidian Amber*, *Forest Canopy*, *Warm Parchment*, *Crimson Forge*, *Midnight Slate*, *Stone Crypt*, *Astral Amethyst*, *Abyssal Trench*, *Neon Grid*, *Phosphor CRT*, *Architect Blueprint*, *Nordic Frost*).
-  - **Minimalistic Floating-Pill HUD**: Clean floating glass capsules over the full-bleed canvas, optional **Synthesized SFX**, **Focus Mode** (`F`), and deterministic PCG seeds (`math/rand/v2`) with one-click copy.
+  - **12 Live-Preview Themes + Auto (System)** (`O`): Dark, Arcade, and Light palettes (*Obsidian Amber*, *Forest Canopy*, *Warm Parchment*, *Crimson Forge*, *Midnight Slate*, *Stone Crypt*, *Astral Amethyst*, *Abyssal Trench*, *Neon Grid*, *Phosphor CRT*, *Architect Blueprint*, *Nordic Frost*), plus adjustable **SFX Volume**, high-contrast toggle, and shareable URL hash seed links (`Link`).
+  - **Minimalistic Floating-Pill HUD**: Clean floating glass capsules over the full-bleed canvas, **Exploded Spread** sliders for 3D/4D floor separation, **Mutators** (`Crumbling Thread`, `Prism Echoes`, `Living Labyrinth`, `Blind Compass`), **Guardian Boss** encounters, optional **Synthesized SFX**, **Focus Mode** (`F`), and **Screensaver Showcase** (`Shift+S`) with scene dots and **Play This Maze** handoff.
 
 ## Tile Geometries (15 Topologies across 2D, 3D & 4D)
 
 | Dim | Topology | ID | Cell Shape | Max Neighbors | Supported Algorithms |
 |---|---|---|---|---|---|
-| 2D | Square Grid | `square` | Square | 4 | All 20 algorithms + 2× wide play corridors |
+| 2D | Square Grid | `square` | Square | 4 | 20 algorithms + 2× wide play corridors |
 | 2D | Hexagonal Honeycomb | `hex` | Regular Hexagon | 6 | 12 graph algorithms\* |
 | 2D | Cairo Pentagonal | `pentagon` | Equilateral Cairo Pentagon | 5 | 12 graph algorithms\* |
 | 2D | Triangular Delta | `triangle` | Equilateral Triangle | 3 | 12 graph algorithms\* |
 | 2D | Polar Circular Rings | `polar` | Concentric Ring Sector | 5 | 12 graph algorithms\* |
-| 3D | 3D Cube | `cube3d` | Cube | 6 | 12 graph algorithms\* |
-| 3D | 3D Hexagonal Prism | `hex3d` | Hex Prism | 8 | 12 graph algorithms\* |
-| 3D | 3D Cairo Pentagonal Prism | `pentagon3d` | Pentagonal Prism | 7 | 12 graph algorithms\* |
-| 3D | 3D Triangular Prism | `triangle3d` | Triangular Prism | 5 | 12 graph algorithms\* |
-| 3D | 3D Cylindrical Polar Rings | `polar3d` | Ring Prism | 7 | 12 graph algorithms\* |
-| 4D | 4D Hypercube | `hyper4d` | Tesseract | 8 | 12 graph algorithms\* |
-| 4D | 4D Hexagonal Hyperprism | `hex4d` | Hex Hyperprism | 10 | 12 graph algorithms\* |
-| 4D | 4D Cairo Pentagonal Hyperprism | `pentagon4d` | Pentagonal Hyperprism | 9 | 12 graph algorithms\* |
-| 4D | 4D Triangular Hyperprism | `triangle4d` | Triangular Hyperprism | 7 | 12 graph algorithms\* |
-| 4D | 4D Cylindrical Polar Spacetime | `polar4d` | Ring Hyperprism | 9 | 12 graph algorithms\* |
+| 3D | 3D Cube | `cube3d` | Cube | 6 | 14 algorithms† |
+| 3D | 3D Hexagonal Prism | `hex3d` | Hex Prism | 8 | 14 algorithms† |
+| 3D | 3D Cairo Pentagonal Prism | `pentagon3d` | Pentagonal Prism | 7 | 14 algorithms† |
+| 3D | 3D Triangular Prism | `triangle3d` | Triangular Prism | 5 | 14 algorithms† |
+| 3D | 3D Cylindrical Polar Rings | `polar3d` | Ring Prism | 7 | 14 algorithms† |
+| 4D | 4D Hypercube | `hyper4d` | Tesseract | 8 | 16 algorithms‡ |
+| 4D | 4D Hexagonal Hyperprism | `hex4d` | Hex Hyperprism | 10 | 15 algorithms§ |
+| 4D | 4D Cairo Pentagonal Hyperprism | `pentagon4d` | Pentagonal Hyperprism | 9 | 15 algorithms§ |
+| 4D | 4D Triangular Hyperprism | `triangle4d` | Triangular Hyperprism | 7 | 15 algorithms§ |
+| 4D | 4D Cylindrical Polar Spacetime | `polar4d` | Ring Hyperprism | 9 | 15 algorithms§ |
 
-_\*12 graph algorithms: `dfs`, `kruskal`, `prim`, `wilson`, `aldous_broder`, `hunt_and_kill`, `growing_tree`, `origin_shift`, `noise_mst`, `voronoi_crystal`, `houston`, and `chaos`._
+_\*12 universal graph algorithms: `dfs`, `kruskal`, `prim`, `wilson`, `aldous_broder`, `hunt_and_kill`, `growing_tree`, `origin_shift`, `noise_mst`, `voronoi_crystal`, `houston`, and `chaos`._
+_†14 algorithms on 3D topologies: the 12 graph algorithms plus `knotted_corridor` and `hopf_fibration`._
+_‡16 algorithms on `hyper4d`: the 12 graph algorithms plus all 4 3D/4D-exclusive algorithms (`knotted_corridor`, `honeycomb_24cell`, `hopf_fibration`, `klein_bottle`)._
+_§15 algorithms on 4D hyperprisms: the 12 graph algorithms plus `knotted_corridor`, `hopf_fibration`, and `klein_bottle` (`honeycomb_24cell` is `hyper4d`-only)._
 
 On polygonal 2D mazes, a **Dynamic Directional Compass** appears in the **Navigate** drawer with clickable exit arrows (number keys `1`–`6` or clicking adjacent tiles directly). On 3D and 4D mazes, contextual toolbars and 2D cross-section slice minimaps appear for slicing, layer/era jumps, and hyperplane swaps.
 
-## Included Algorithms (20 Total)
+## Included Algorithms (24 Total)
 
 | Algorithm | ID | Category | Topologies | Visual Character |
 |---|---|---|---|---|
@@ -135,6 +139,10 @@ On polygonal 2D mazes, a **Dynamic Directional Compass** appears in the **Naviga
 | **Cellular Automata (Mazectric)** | `cellular_automata` | Emergent Braided | Square (2D) | Organic `B3/S1234` brain-coral stripes |
 | **Weave Maze (2.5D Bridges)** | `weave` | Non-Planar Over/Under | Square (2D) | Tunnels under perpendicular corridors |
 | **Chaos (Multi-Algorithm)** | `chaos` | Multi-Algorithm Collage | All 15 (2D/3D/4D) | Partitions into Organic Voronoi or Rectangular BSP zones, each carved by a different algorithm + K−1 bridges |
+| **Knotted Corridor & Link** | `knotted_corridor` | Topological Knot Theory | 3D & 4D (10 topologies) | Embeds knotted Trefoil (3₁) and linked Hopf loops inside a spanning tree labyrinth |
+| **24-Cell Honeycomb (D₄)** | `honeycomb_24cell` | 4D Regular Polytope | 4D Hypercube (`hyper4d`) | Carves along the D₄ checkerboard lattice and octahedral facet bridges of the 24-cell honeycomb |
+| **Hopf Fibration (S³ → S²)** | `hopf_fibration` | Differential Geometry | 3D & 4D (10 topologies) | Aligns spanning-tree corridors with Hopf fiber tangent circles stereographically projected from S³ |
+| **Non-Intersecting Klein Bottle** | `klein_bottle` | 4D Manifold Topology | 4D only (5 topologies) | Spanning tree structured along an embedded, self-intersection-free Klein bottle manifold in ℝ⁴ |
 
 ## Project Structure
 
@@ -143,7 +151,7 @@ cmd/minotaur/          CLI / browser web server entrypoint (`-addr`, `-open`, gr
 cmd/minotaur-desktop/  Frameless native Windows desktop entrypoint (`-addr`, `-debug`, `-app-mode`, `-smoke-test`)
 cmd/genwinres/         Pure-Go Windows COFF resource generator (multi-size icon + PerMonitorV2 manifest)
 internal/desktop/      Pure-Go WebView2 host, COM bindings, frameless chrome, single-instance, app-mode fallback
-internal/maze/         2D/3D/4D grids, polygonal tilings, bitmask walls, StepRecorder, BFS solver, and 20 algorithms
+internal/maze/         2D/3D/4D grids, polygonal tilings, bitmask walls, StepRecorder, BFS solver, and 24 algorithms
 internal/game/         Thread-safe Session, bounded Store, Daily Labyrinth, Studies, Puzzles, combat & potions
 internal/web/          Embedded HTTP server (`//go:embed`) + HTML5 Canvas SPA (`static/`)
 dev.ps1                PowerShell task runner (fmt, vet, test, build, package, install, uninstall, launch, check, run, clean)
@@ -154,4 +162,4 @@ dev.ps1                PowerShell task runner (fmt, vet, test, build, package, i
 - **Movement**: `W`/`A`/`S`/`D` or `↑`/`↓`/`←`/`→` move along corridors; `1`–`6` follow radial exits on polygonal tiles; `E`/`Q` climb Up/Down (3D & 4D); `X`/`Z` step through Future/Past portals (4D); `R` respawns at Start.
 - **3D / 4D Camera & Slicing**: `Drag` orbits, `Scroll` zooms, `[` / `]` steps slice layers, `Shift+[` / `Shift+]` steps 4D time eras, `Tab` cycles 4D hyperplane orientation, `V` cycles view mode, `C` resets camera.
 - **Generation & Assist**: `Space` plays/pauses animation, `H` toggles BFS hint (while playing), `U` undoes last move (Explore mode).
-- **Menus & Overlays**: `G` toggles Generate drawer, `K` toggles Navigate drawer, `F` toggles Focus Mode, `L` toggles color legend, `I` Stats Dashboard, `J` Cartographer's Journal, `O` Settings & Themes, `?` Keyboard Shortcuts, `Esc` closes active overlay.
+- **Menus & Overlays**: `G` toggles Generate drawer, `K` toggles Navigate drawer, `F` toggles Focus Mode, `F11` / `Alt+Enter` toggles Exclusive Full Screen, `Shift+S` starts/exits **Screensaver Showcase** (`←`/`→` or `P`/`N` prev/next, `Space` pause, `V` cycle view, `C` caption, `Esc` exit), `L` toggles color legend, `I` Stats Dashboard, `J` Cartographer's Journal, `B` Algorithm Codex, `O` Settings & Themes, `?` Keyboard Shortcuts, `Esc` closes active overlay or exits full screen.

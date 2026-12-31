@@ -6,11 +6,31 @@
   let studiesCatalog = null;
   let activeTab = 'daily';
   let activeSeries = null; // { spec, stageIndex, stageResults: [], startedAt }
+  let huntState = null;
   let lastCompletionContext = null;
+  let lastHudAppState = null;
+  let ghostDeltaMode = null; // 'pb' | 'par' | null (auto)
+  let ghostTracker = { key: '', wasBehind: false, overtakeFired: false };
   let journalListenersBound = false;
   let hudListenersBound = false;
   let lastFocusBeforeJournal = null;
   let lastFocusBeforeCompletion = null;
+
+  function getModals() {
+    return (global.MinotaurModals && typeof global.MinotaurModals.push === 'function')
+      ? global.MinotaurModals
+      : null;
+  }
+
+  function getAlgoPersonalityTag(algoRef, fallbackSpec) {
+    if (fallbackSpec && fallbackSpec.personalityTag) return String(fallbackSpec.personalityTag);
+    if (!algoRef || !bridge || typeof bridge.getAlgorithms !== 'function') return '';
+    const algos = bridge.getAlgorithms();
+    if (!Array.isArray(algos)) return '';
+    const key = typeof algoRef === 'string' ? algoRef : (algoRef.id || algoRef.name || '');
+    const found = algos.find((a) => a && (a.id === key || a.name === key));
+    return (found && found.personalityTag) ? String(found.personalityTag) : '';
+  }
 
   function getFocusableElements(container) {
     if (!container) return [];
@@ -359,6 +379,10 @@
           <div class="journal-pill-row">
             <span class="journal-pill">${escapeHtml(dailySpec.topology)}</span>
             <span class="journal-pill">${escapeHtml(dailySpec.algorithm)}</span>
+            ${(() => {
+              const pTag = getAlgoPersonalityTag(dailySpec.algorithm, dailySpec);
+              return pTag ? `<span class="journal-pill journal-personality-tag">${escapeHtml(pTag)}</span>` : '';
+            })()}
             <span class="journal-pill">${escapeHtml(formatSpecDims(dailySpec))}</span>
             ${formatSpecBadges(dailySpec)}
           </div>
@@ -409,6 +433,29 @@
     }
 
     let html = '';
+
+    // Cartographer's Hunt (Endless Roguelike Run) launch card
+    const huntBest = (prof && typeof prof.getHuntStats === 'function') ? prof.getHuntStats() : null;
+    const huntMeta = (huntBest && huntBest.bestFloor > 0)
+      ? `Best: Floor ${huntBest.bestFloor} • ${huntBest.bestScore.toLocaleString()} pts`
+      : '2D → 3D → 4D Guardian Bosses';
+    html += `
+      <div class="journal-section">
+        <div class="journal-section-title">Cartographer's Hunt (Endless Run)</div>
+        <div class="journal-study-card is-series is-hunt">
+          <div class="journal-study-head">
+            <div class="journal-card-title">⚔ Cartographer's Hunt</div>
+            <span class="journal-pill ${huntBest && huntBest.bestFloor > 0 ? 'is-success' : ''}">${escapeHtml(huntMeta)}</span>
+          </div>
+          <p class="journal-card-desc">Descend through escalating dimensions with carried RPG stats. Floors 1–2 (2D), Floors 3–4 (3D), Floor 5+ (4D + Guardian Bosses). Choose a Portal Boon between every floor.</p>
+          <div class="journal-study-foot">
+            <button type="button" class="journal-primary-btn" id="journal-start-hunt-btn">
+              ${huntState && huntState.active ? 'Restart Hunt' : 'Begin Hunt'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
 
     if (seriesList.length > 0) {
       html += `
@@ -462,6 +509,10 @@
             <p class="journal-card-desc">${escapeHtml(study.description || '')}</p>
             <div class="journal-pill-row">
               <span class="journal-pill">${escapeHtml(study.algorithm)}</span>
+              ${(() => {
+                const pTag = getAlgoPersonalityTag(study.algorithm, study);
+                return pTag ? `<span class="journal-pill journal-personality-tag">${escapeHtml(pTag)}</span>` : '';
+              })()}
               ${formatSpecBadges(study)}
             </div>
             <div class="journal-study-foot">
@@ -476,6 +527,13 @@
     });
 
     body.innerHTML = html;
+
+    const huntBtn = body.querySelector('#journal-start-hunt-btn');
+    if (huntBtn) {
+      huntBtn.addEventListener('click', () => {
+        startHunt();
+      });
+    }
 
     body.querySelectorAll('[data-launch-series]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -529,7 +587,7 @@
       rowsHtml += `<tr><th class="atlas-row-head">${escapeHtml(row.topologyName)}</th>`;
       for (const cell of row.cells) {
         if (!cell.compatible) {
-          rowsHtml += `<td class="atlas-cell is-na" title="${escapeHtml(row.topologyName)} × ${escapeHtml(cell.algorithmName)} (Square grid only)">·</td>`;
+          rowsHtml += `<td class="atlas-cell is-na" title="${escapeHtml(row.topologyName)} × ${escapeHtml(cell.algorithmName)} (${escapeHtml(cell.incompatibleReason || 'Not supported on this topology')})">·</td>`;
         } else if (cell.entry && cell.entry.flawless > 0) {
           rowsHtml += `<td class="atlas-cell is-flawless" title="${escapeHtml(row.topologyName)} × ${escapeHtml(cell.algorithmName)} — ${cell.entry.solves} clear(s), flawless (${cell.entry.bestEfficiency.toFixed(1)}%)">✦</td>`;
         } else if (cell.entry && cell.entry.solves > 0) {
@@ -556,7 +614,7 @@
         <span><span class="atlas-dot is-flawless">✦</span> Flawless</span>
         <span><span class="atlas-dot is-solved">●</span> Cleared</span>
         <span><span class="atlas-dot is-empty">○</span> Unexplored</span>
-        <span><span class="atlas-dot is-na">·</span> Grid Only</span>
+        <span><span class="atlas-dot is-na">·</span> N/A</span>
       </div>
       <div class="atlas-scroll">
         <table class="atlas-table">
@@ -653,7 +711,7 @@
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
-          URL.revokeObjectURL(url);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
           showInlineNotice(body, 'Profile exported.', false);
         } catch (_) {
           showInlineNotice(body, 'Could not export profile in this browser.', true);
@@ -758,6 +816,14 @@
     const dialog = modal.querySelector('[role="dialog"]') || modal;
     const focusables = getFocusableElements(dialog);
     const activeTabBtn = modal.querySelector('[data-journal-tab].is-active');
+    const modals = getModals();
+    if (modals) {
+      modals.push('journal', {
+        el: dialog,
+        onClose: closeJournal,
+        opener: lastFocusBeforeJournal,
+      });
+    }
     if (activeTabBtn) activeTabBtn.focus();
     else if (focusables.length > 0) focusables[0].focus();
     if (bridge && typeof bridge.onJournalToggle === 'function') {
@@ -769,17 +835,20 @@
     const modal = $('journal-modal');
     if (!modal) return;
     const wasOpen = modal.classList.contains('is-open') || !modal.hidden;
+    if (!wasOpen) return;
     modal.classList.remove('is-open');
     modal.hidden = true;
     modal.setAttribute('aria-hidden', 'true');
-    if (wasOpen) {
-      if (lastFocusBeforeJournal && lastFocusBeforeJournal.isConnected) {
-        lastFocusBeforeJournal.focus();
-      }
-      lastFocusBeforeJournal = null;
-      if (bridge && typeof bridge.onJournalToggle === 'function') {
-        bridge.onJournalToggle(false);
-      }
+    const modals = getModals();
+    if (modals) {
+      modals.pop('journal');
+    }
+    if (lastFocusBeforeJournal && lastFocusBeforeJournal.isConnected) {
+      lastFocusBeforeJournal.focus();
+    }
+    lastFocusBeforeJournal = null;
+    if (bridge && typeof bridge.onJournalToggle === 'function') {
+      bridge.onJournalToggle(false);
     }
   }
 
@@ -799,6 +868,8 @@
         <span class="vp-hud-series-pill" hidden></span>
         <span class="vp-hud-clock" title="Elapsed time">0.0s</span>
         <span class="vp-hud-pace-label"></span>
+        <span class="ghost-delta-pill" hidden title="Live split delta vs ghost"></span>
+        <button type="button" class="vp-hud-btn vp-hud-ghost-toggle" hidden title="Toggle PB / Par ghost reference">PB</button>
       </div>
       <div class="vp-hud-par-track" title="Par Pace Bar">
         <div class="vp-hud-par-fill"></div>
@@ -830,6 +901,18 @@
           if (bridge && typeof bridge.triggerUndo === 'function') bridge.triggerUndo();
         });
       }
+      const ghostToggleBtn = hud.querySelector('.vp-hud-ghost-toggle');
+      if (ghostToggleBtn) {
+        ghostToggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ghostDeltaMode = (ghostDeltaMode === 'par') ? 'pb' : 'par';
+          ghostTracker.wasBehind = false;
+          ghostTracker.overtakeFired = false;
+          if (lastHudAppState) {
+            updatePuzzleHud(lastHudAppState);
+          }
+        });
+      }
     }
   }
 
@@ -837,6 +920,7 @@
     const hud = $('viewport-puzzle-hud');
     if (!hud) return;
 
+    lastHudAppState = appState || null;
     const player = appState && appState.player;
     const active = Boolean(player && player.active);
     const hasPuzzleFeatures = active && (
@@ -844,7 +928,8 @@
       Boolean(player.par && player.par.goldMs > 0) ||
       (Array.isArray(player.waystones) && player.waystones.length > 0) ||
       (Number(player.fogRadius) > 0) ||
-      Boolean(activeSeries)
+      Boolean(activeSeries) ||
+      Boolean(huntState && huntState.active)
     );
 
     if (!hasPuzzleFeatures) {
@@ -930,10 +1015,102 @@
       effEl.classList.toggle('is-perfect', eff >= 100);
     }
 
-    // Series pill
+    // Live Par/PB Ghost Split-Delta Pill
+    const deltaPill = hud.querySelector('.ghost-delta-pill');
+    const ghostToggle = hud.querySelector('.vp-hud-ghost-toggle');
+    const pbTrail = (appState && Array.isArray(appState.pbGhostTrail) && appState.pbGhostTrail.length > 0)
+      ? appState.pbGhostTrail
+      : null;
+    const goldMs = par && Number(par.goldMs) > 0 ? Number(par.goldMs) : 0;
+    const movesNow = Number(player.moves) || 0;
+    const optMovesNow = Number(player.optimalMoves || (player.summary && player.summary.optimalMoves)) || 0;
+    const mazeKey = (appState && appState.maze && (appState.maze.seed || appState.maze.id)) || '';
+    const runKey = `${mazeKey}|${player.playMode || ''}`;
+
+    if (ghostTracker.key !== runKey || (movesNow === 0 && elapsed < 100)) {
+      ghostTracker = { key: runKey, wasBehind: false, overtakeFired: false };
+    }
+
+    let activeGhostMode = ghostDeltaMode;
+    if (activeGhostMode === 'pb' && !pbTrail) activeGhostMode = goldMs > 0 ? 'par' : null;
+    if (!activeGhostMode) activeGhostMode = pbTrail ? 'pb' : (goldMs > 0 ? 'par' : null);
+
+    if (ghostToggle) {
+      ghostToggle.hidden = !(pbTrail && goldMs > 0);
+      ghostToggle.textContent = activeGhostMode === 'pb' ? 'PB' : 'Par';
+      ghostToggle.title = activeGhostMode === 'pb' ? 'Comparing vs Personal Best ghost (click for Gold Par)' : 'Comparing vs Gold Par ghost (click for Personal Best)';
+    }
+
+    if (deltaPill) {
+      let deltaMs = null;
+      const hasStarted = elapsed > 0 || movesNow > 0 || player.timerStarted === true;
+      if (hasStarted && !player.defeated && !player.timedOut) {
+        if (activeGhostMode === 'pb' && pbTrail) {
+          const pbTotalMs = Number(pbTrail[pbTrail.length - 1] && pbTrail[pbTrail.length - 1].t) || 0;
+          if (pbTotalMs > 0) {
+            const progress = optMovesNow > 0
+              ? Math.min(1, movesNow / optMovesNow)
+              : (pbTrail.length > 1 ? Math.min(1, movesNow / (pbTrail.length - 1)) : 0);
+            deltaMs = elapsed - (pbTotalMs * progress);
+          }
+        } else if (activeGhostMode === 'par' && goldMs > 0) {
+          if (optMovesNow > 0) {
+            const progress = Math.min(1, movesNow / optMovesNow);
+            deltaMs = elapsed - (goldMs * progress);
+          } else {
+            deltaMs = elapsed - goldMs;
+          }
+        }
+      }
+
+      if (deltaMs === null || !Number.isFinite(deltaMs)) {
+        deltaPill.hidden = true;
+        deltaPill.textContent = '';
+        deltaPill.classList.remove('is-ahead', 'is-behind', 'is-even');
+      } else {
+        deltaPill.hidden = false;
+        const absSec = (Math.abs(deltaMs) / 1000).toFixed(1);
+        if (Math.abs(deltaMs) < 100) {
+          deltaPill.textContent = '0.0s';
+          deltaPill.classList.remove('is-ahead', 'is-behind');
+          deltaPill.classList.add('is-even');
+        } else if (deltaMs < 0) {
+          deltaPill.textContent = `-${absSec}s`;
+          deltaPill.classList.remove('is-behind', 'is-even');
+          deltaPill.classList.add('is-ahead');
+        } else {
+          deltaPill.textContent = `+${absSec}s`;
+          deltaPill.classList.remove('is-ahead', 'is-even');
+          deltaPill.classList.add('is-behind');
+        }
+        deltaPill.dataset.mode = activeGhostMode || 'par';
+        deltaPill.title = activeGhostMode === 'pb'
+          ? 'Split delta vs Personal Best ghost'
+          : 'Split delta vs Gold Par pace';
+
+        // Fire bridge.onGhostOvertake() once per crossing from behind to ahead
+        if (!player.solved) {
+          if (deltaMs > 150) {
+            ghostTracker.wasBehind = true;
+            ghostTracker.overtakeFired = false;
+          } else if (deltaMs < -150 && ghostTracker.wasBehind && !ghostTracker.overtakeFired) {
+            ghostTracker.overtakeFired = true;
+            ghostTracker.wasBehind = false;
+            if (bridge && typeof bridge.onGhostOvertake === 'function') {
+              bridge.onGhostOvertake({ deltaMs, mode: activeGhostMode });
+            }
+          }
+        }
+      }
+    }
+
+    // Series / Hunt pill
     const seriesEl = hud.querySelector('.vp-hud-series-pill');
     if (seriesEl) {
-      if (activeSeries && activeSeries.spec && Array.isArray(activeSeries.spec.stages)) {
+      if (huntState && huntState.active) {
+        seriesEl.hidden = false;
+        seriesEl.textContent = `Floor ${huntState.floor} • ${huntState.score.toLocaleString()}`;
+      } else if (activeSeries && activeSeries.spec && Array.isArray(activeSeries.spec.stages)) {
         seriesEl.hidden = false;
         seriesEl.textContent = `Stage ${activeSeries.stageIndex + 1}/${activeSeries.spec.stages.length}`;
       } else {
@@ -957,6 +1134,211 @@
     }
   }
 
+  // ── Cartographer's Hunt (Endless Roguelike) ───────────────────────────────
+
+  const HUNT_BOON_POOL = [
+    {
+      id: 'heal_atk',
+      icon: '⚔',
+      title: 'Bloodforge Shrine',
+      desc: 'Restore Full HP and gain +1 ATK for the next floor.',
+      badge: 'Full HP • +1 ATK',
+    },
+    {
+      id: 'bonus_dim',
+      icon: '✦',
+      title: 'Astral Ascent',
+      desc: 'Leap +1 Dimension on the next floor for +150 bonus score.',
+      badge: '+1 Dim • +150 pts',
+    },
+    {
+      id: 'lantern',
+      icon: '◉',
+      title: 'Lantern Boon',
+      desc: 'Dispel fog completely & add a Waystone (+100 bonus score).',
+      badge: 'Clear Fog • +100 pts',
+    },
+    {
+      id: 'guardian_gauntlet',
+      icon: '👑',
+      title: 'Guardian Gauntlet',
+      desc: 'Challenge a Minotaur Guardian next floor (+2 Max HP, +250 pts).',
+      badge: 'Boss • +2 HP • +250',
+    },
+  ];
+
+  function pickHuntBoons(floor) {
+    const seed = (floor * 31 + Date.now()) >>> 0;
+    const pool = HUNT_BOON_POOL.slice();
+    const firstIdx = seed % pool.length;
+    const first = pool.splice(firstIdx, 1)[0];
+    const secondIdx = (Math.floor(seed / 7) + floor) % pool.length;
+    const second = pool[secondIdx];
+    return [first, second];
+  }
+
+  function pickHuntAlgorithm(topology) {
+    const safeDefaults = ['wilson', 'dfs', 'prim', 'kruskal', 'growing_tree', 'hunt_and_kill'];
+    const algos = (bridge && typeof bridge.getAlgorithms === 'function') ? bridge.getAlgorithms() : [];
+    const compatible = Array.isArray(algos)
+      ? algos.filter((a) => {
+        if (!a || !a.id) return false;
+        if (a.exclusiveTopology && a.exclusiveTopology !== topology) return false;
+        if (Array.isArray(a.supportedTopologies) && a.supportedTopologies.length > 0 && !a.supportedTopologies.includes(topology)) return false;
+        return true;
+      })
+      : [];
+    if (compatible.length > 0) {
+      return compatible[Math.floor(Math.random() * compatible.length)].id;
+    }
+    return safeDefaults[Math.floor(Math.random() * safeDefaults.length)];
+  }
+
+  function buildHuntFloorSpec(floor, opts) {
+    const options = opts || {};
+    const safeFloor = Math.max(1, Math.floor(Number(floor) || 1));
+    let dim = safeFloor <= 2 ? 2 : (safeFloor <= 4 ? 3 : 4);
+    if (options.bonusDim && dim < 4) dim += 1;
+
+    let topology = 'square';
+    let width = 9;
+    let height = 9;
+    let depth = 0;
+    let sizeT = 0;
+    let fogRadius = options.lantern ? 0 : (safeFloor >= 2 ? 2 : 0);
+    let forceGuardian = Boolean(options.forceGuardian || safeFloor >= 5);
+
+    if (dim === 2) {
+      topology = safeFloor % 2 === 0 ? 'hex' : 'square';
+      width = safeFloor === 1 ? 9 : 11;
+      height = safeFloor === 1 ? 9 : 11;
+    } else if (dim === 3) {
+      topology = 'cube3d';
+      width = safeFloor >= 4 ? 5 : 4;
+      height = safeFloor >= 4 ? 4 : 4;
+      depth = 3;
+      fogRadius = options.lantern ? 0 : 2;
+    } else {
+      topology = 'hyper4d';
+      width = 3;
+      height = 3;
+      depth = 3;
+      sizeT = safeFloor >= 7 ? 4 : 3;
+      fogRadius = options.lantern ? 0 : 2;
+      forceGuardian = true;
+    }
+
+    const carry = options.carry || (huntState && huntState.carry) || {
+      level: 1, hp: 20, maxHp: 20, xp: 0, xpToNext: 10, attack: 3,
+    };
+
+    const spec = {
+      title: `Hunt Floor ${safeFloor}`,
+      topology,
+      algorithm: pickHuntAlgorithm(topology),
+      width,
+      height,
+      seed: `hunt-f${safeFloor}-${Date.now().toString(36)}`,
+      playMode: 'action',
+      rpg: true,
+      enemies: true,
+      forceGuardian,
+      fogRadius,
+      waystoneCount: options.lantern ? 2 : (safeFloor >= 3 ? 1 : 0),
+      carryLevel: carry.level,
+      carryHP: carry.hp,
+      carryMaxHP: carry.maxHp,
+      carryXP: carry.xp,
+      carryXPToNext: carry.xpToNext,
+      carryAttack: carry.attack,
+      huntFloor: safeFloor,
+      huntScore: huntState ? huntState.score : 0,
+    };
+    if (depth > 0) spec.depth = depth;
+    if (sizeT > 0) spec.sizeT = sizeT;
+    return spec;
+  }
+
+  function launchHuntFloorSpec(spec) {
+    if (bridge && typeof bridge.launchHuntFloor === 'function') {
+      bridge.launchHuntFloor(spec);
+    } else if (bridge && typeof bridge.launchPuzzleSpec === 'function') {
+      bridge.launchPuzzleSpec(spec, { huntFloor: spec.huntFloor, huntScore: spec.huntScore });
+    }
+  }
+
+  function startHunt() {
+    huntState = {
+      active: true,
+      floor: 1,
+      score: 0,
+      carry: { level: 1, hp: 20, maxHp: 20, xp: 0, xpToNext: 10, attack: 3 },
+      boonHistory: [],
+      startedAt: Date.now(),
+      totalEnemiesSlain: 0,
+    };
+    clearSeries();
+    closeJournal();
+    hideCompletionCard();
+    const spec = buildHuntFloorSpec(1, { carry: huntState.carry });
+    launchHuntFloorSpec(spec);
+    return true;
+  }
+
+  function isHuntActive() {
+    return Boolean(huntState && huntState.active);
+  }
+
+  function getHuntState() {
+    if (!huntState) return null;
+    return {
+      active: huntState.active,
+      floor: huntState.floor,
+      score: huntState.score,
+      carry: Object.assign({}, huntState.carry),
+      boonHistory: huntState.boonHistory.slice(),
+      totalEnemiesSlain: huntState.totalEnemiesSlain,
+    };
+  }
+
+  function abortHunt() {
+    if (!huntState) return;
+    const prof = getProfile();
+    if (prof && typeof prof.recordHuntRun === 'function' && (huntState.floor > 1 || huntState.score > 0)) {
+      prof.recordHuntRun(huntState.floor, huntState.score);
+    }
+    huntState = null;
+    if (lastHudAppState) {
+      updatePuzzleHud(lastHudAppState);
+    }
+  }
+
+  function applyHuntBoonAndAdvance(boonId) {
+    if (!huntState || !huntState.active) return;
+    const opts = {};
+    if (boonId === 'heal_atk') {
+      huntState.carry.hp = huntState.carry.maxHp;
+      huntState.carry.attack = (Number(huntState.carry.attack) || 3) + 1;
+    } else if (boonId === 'bonus_dim') {
+      opts.bonusDim = true;
+      huntState.score += 150;
+    } else if (boonId === 'lantern') {
+      opts.lantern = true;
+      huntState.score += 100;
+    } else if (boonId === 'guardian_gauntlet') {
+      opts.forceGuardian = true;
+      huntState.carry.maxHp = (Number(huntState.carry.maxHp) || 20) + 2;
+      huntState.carry.hp = Math.min(huntState.carry.maxHp, (Number(huntState.carry.hp) || huntState.carry.maxHp) + 4);
+      huntState.score += 250;
+    }
+    huntState.boonHistory.push(boonId);
+    huntState.floor += 1;
+    opts.carry = huntState.carry;
+    const nextSpec = buildHuntFloorSpec(huntState.floor, opts);
+    hideCompletionCard();
+    launchHuntFloorSpec(nextSpec);
+  }
+
   // ── Completion Card ───────────────────────────────────────────────────────
 
   function showCompletionCard(runContext) {
@@ -967,8 +1349,11 @@
     const { maze, player, runRecord, dailyDate, studyTitle, seriesStageResult } = runContext;
     const summary = (player && player.summary) || {};
     const defeated = Boolean(player && player.defeated);
+    const inHunt = isHuntActive();
+    const prof = getProfile();
     const isActionMode = Boolean(
       defeated ||
+      inHunt ||
       runContext.playStyle === 'action' ||
       (player && player.playMode === 'action')
     );
@@ -987,12 +1372,55 @@
     const rpgEnabled = Boolean(player && player.rpgEnabled);
     const playerLevel = Number(player && player.level) || 1;
     const playerAttack = Number(player && player.attack) || 0;
+    const algoId = (maze && maze.algorithm && (maze.algorithm.id || maze.algorithm)) || runContext.algorithmId || '';
+    const newlyUnlockedCodex = (runRecord && runRecord.newlyUnlockedCodex) || runContext.newlyUnlockedCodex || null;
+    const guardianSlain = Boolean(player && player.guardianSlain);
+
+    let huntClearedFloor = false;
+    let huntFinalFloor = 0;
+    let huntFinalScore = 0;
+    if (inHunt) {
+      if (!defeated && !timedOut) {
+        huntClearedFloor = true;
+        huntState.totalEnemiesSlain += enemiesSlain;
+        const floorBonus = (100 * huntState.floor) + (enemiesSlain * 25) + (guardianSlain ? 200 : 0) + Math.round(eff);
+        huntState.score += floorBonus;
+        if (player) {
+          huntState.carry = {
+            level: Math.max(1, Number(player.level) || huntState.carry.level || 1),
+            hp: Math.max(1, Number(player.hp) || huntState.carry.hp || 10),
+            maxHp: Math.max(10, Number(player.maxHp) || huntState.carry.maxHp || 20),
+            xp: Math.max(0, Number(player.xp) || 0),
+            xpToNext: Math.max(1, Number(player.xpToNext) || 10),
+            attack: Math.max(1, Number(player.attack) || huntState.carry.attack || 3),
+          };
+        }
+        if (prof && typeof prof.recordHuntRun === 'function') {
+          prof.recordHuntRun(huntState.floor, huntState.score);
+        }
+        huntFinalFloor = huntState.floor;
+        huntFinalScore = huntState.score;
+      } else {
+        huntFinalFloor = huntState.floor;
+        huntFinalScore = huntState.score;
+        if (prof && typeof prof.recordHuntRun === 'function') {
+          prof.recordHuntRun(huntFinalFloor, huntFinalScore);
+        }
+        huntState = null;
+      }
+    }
 
     let heading = defeated
       ? 'Defeated in the Labyrinth'
       : (timedOut ? 'Time Expired' : (isActionMode ? 'Labyrinth Conquered' : 'Labyrinth Cleared'));
     let sub = '';
-    if (!defeated && seriesStageResult && seriesStageResult.completed && seriesStageResult.summary) {
+    if (huntClearedFloor) {
+      heading = `Hunt Floor ${huntFinalFloor} Cleared`;
+      sub = `Score: ${huntFinalScore.toLocaleString()} pts • Choose a Portal Boon`;
+    } else if (inHunt && (defeated || timedOut)) {
+      heading = `Hunt Ended — Floor ${huntFinalFloor}`;
+      sub = `Final Score: ${huntFinalScore.toLocaleString()} pts`;
+    } else if (!defeated && seriesStageResult && seriesStageResult.completed && seriesStageResult.summary) {
       heading = 'Flow Series Complete';
       sub = seriesStageResult.summary.seriesTitle || '';
     } else if (!defeated && seriesStageResult && !seriesStageResult.completed) {
@@ -1005,10 +1433,39 @@
     }
 
     const badges = [];
+    if (guardianSlain) badges.push('<span class="cc-badge cc-badge-guardian is-gold">👑 Guardian Slain</span>');
     if (runRecord && runRecord.isNewBest && !timedOut && !defeated) badges.push('<span class="cc-badge is-gold">New Personal Best</span>');
     if (summary.flawless && !timedOut && !defeated) badges.push('<span class="cc-badge is-flawless">✦ Flawless</span>');
     if (hintsUsed === 0 && !timedOut && !defeated) badges.push('<span class="cc-badge">Zero Hints</span>');
     if (wsTotal > 0) badges.push(`<span class="cc-badge">◆ ${wsFound}/${wsTotal} Waystones</span>`);
+
+    const codexBannerHtml = newlyUnlockedCodex
+      ? `
+        <div class="codex-unlock-banner">
+          <div class="codex-unlock-text">
+            <strong>📖 Codex Entry Unlocked</strong>
+            <span>Discover the algorithm behind this labyrinth.</span>
+          </div>
+          <button type="button" class="cc-btn cc-btn-primary" id="cc-codex-btn">Read Now →</button>
+        </div>
+      `
+      : (algoId ? `<div class="cc-codex-link-row"><button type="button" class="cc-codex-subtle-link" id="cc-codex-link">Read in Codex →</button></div>` : '');
+
+    const huntBoons = huntClearedFloor ? pickHuntBoons(huntFinalFloor) : [];
+    const huntPortalHtml = huntClearedFloor
+      ? `
+        <div class="hunt-portal-grid" role="group" aria-label="Choose a Portal Boon">
+          ${huntBoons.map((boon) => `
+            <button type="button" class="hunt-portal-card" data-hunt-boon="${escapeHtml(boon.id)}">
+              <div class="hunt-portal-icon">${escapeHtml(boon.icon)}</div>
+              <div class="hunt-portal-title">${escapeHtml(boon.title)}</div>
+              <div class="hunt-portal-desc">${escapeHtml(boon.desc)}</div>
+              <span class="hunt-portal-badge">${escapeHtml(boon.badge)}</span>
+            </button>
+          `).join('')}
+        </div>
+      `
+      : '';
 
     const allNewMilestones = []
       .concat(runRecord && Array.isArray(runRecord.newMilestones) ? runRecord.newMilestones : [])
@@ -1097,8 +1554,10 @@
 
         ${badges.length > 0 ? `<div class="cc-badges">${badges.join('')}</div>` : ''}
         ${milestoneHtml}
+        ${codexBannerHtml}
+        ${huntPortalHtml}
 
-        ${!timedOut && !defeated ? `
+        ${!timedOut && !defeated && !huntClearedFloor ? `
           <label class="cc-compare-toggle">
             <input type="checkbox" id="cc-compare-route" ${compareChecked ? 'checked' : ''} />
             <span>Compare Optimal Route</span>
@@ -1106,9 +1565,13 @@
         ` : ''}
 
         <div class="cc-actions">
-          ${seriesNextBtn}
-          <button type="button" class="cc-btn ${seriesNextBtn ? '' : 'cc-btn-primary'}" id="cc-retry-btn">${escapeHtml(retryLabel)}</button>
-          <button type="button" class="cc-btn" id="cc-next-btn">Next Maze</button>
+          ${huntClearedFloor ? `<button type="button" class="cc-btn cc-btn-ghost" id="cc-end-hunt-btn">End Hunt</button>` : ''}
+          ${inHunt && (defeated || timedOut) ? `<button type="button" class="cc-btn cc-btn-primary" id="cc-restart-hunt-btn">Restart Hunt</button>` : ''}
+          ${!huntClearedFloor ? seriesNextBtn : ''}
+          ${!huntClearedFloor ? `<button type="button" class="cc-btn ${(seriesNextBtn || (inHunt && (defeated || timedOut))) ? '' : 'cc-btn-primary'}" id="cc-retry-btn">${escapeHtml(retryLabel)}</button>` : ''}
+          ${!huntClearedFloor ? `<button type="button" class="cc-btn" id="cc-next-btn">Next Maze</button>` : ''}
+          <button type="button" class="cc-btn" id="cc-remix-btn">Remix Seed</button>
+          <button type="button" class="cc-btn" id="cc-copy-link-btn">Copy Link</button>
           <button type="button" class="cc-btn" id="cc-share-btn">Share</button>
           <button type="button" class="cc-btn cc-btn-ghost" id="cc-inspect-btn">Inspect</button>
         </div>
@@ -1120,7 +1583,16 @@
     }
     card.hidden = false;
     card.classList.add('is-open');
-    const primaryBtn = card.querySelector('#cc-next-stage-btn') || card.querySelector('#cc-retry-btn') || card.querySelector('#cc-close-btn');
+    const modals = getModals();
+    if (modals) {
+      const dialog = card.querySelector('[role="dialog"]') || card;
+      modals.push('completion', {
+        el: dialog,
+        onClose: hideCompletionCard,
+        opener: lastFocusBeforeCompletion,
+      });
+    }
+    const primaryBtn = card.querySelector('[data-hunt-boon]') || card.querySelector('#cc-next-stage-btn') || card.querySelector('#cc-restart-hunt-btn') || card.querySelector('#cc-retry-btn') || card.querySelector('#cc-close-btn');
     if (primaryBtn) primaryBtn.focus();
 
     const closeBtn = card.querySelector('#cc-close-btn');
@@ -1131,6 +1603,72 @@
 
     const nextStageBtn = card.querySelector('#cc-next-stage-btn');
     if (nextStageBtn) nextStageBtn.addEventListener('click', advanceToNextSeriesStage);
+
+    const endHuntBtn = card.querySelector('#cc-end-hunt-btn');
+    if (endHuntBtn) {
+      endHuntBtn.addEventListener('click', () => {
+        abortHunt();
+        hideCompletionCard();
+      });
+    }
+
+    const restartHuntBtn = card.querySelector('#cc-restart-hunt-btn');
+    if (restartHuntBtn) {
+      restartHuntBtn.addEventListener('click', () => {
+        startHunt();
+      });
+    }
+
+    card.querySelectorAll('[data-hunt-boon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyHuntBoonAndAdvance(btn.getAttribute('data-hunt-boon'));
+      });
+    });
+
+    const codexBtn = card.querySelector('#cc-codex-btn');
+    if (codexBtn) {
+      codexBtn.addEventListener('click', () => {
+        if (bridge && typeof bridge.openCodex === 'function') {
+          bridge.openCodex(newlyUnlockedCodex);
+        }
+      });
+    }
+
+    const codexLink = card.querySelector('#cc-codex-link');
+    if (codexLink) {
+      codexLink.addEventListener('click', () => {
+        if (bridge && typeof bridge.openCodex === 'function') {
+          bridge.openCodex(algoId);
+        }
+      });
+    }
+
+    const remixBtn = card.querySelector('#cc-remix-btn');
+    if (remixBtn) {
+      remixBtn.addEventListener('click', () => {
+        hideCompletionCard();
+        if (bridge && typeof bridge.remixSeed === 'function') {
+          bridge.remixSeed();
+        }
+      });
+    }
+
+    const copyLinkBtn = card.querySelector('#cc-copy-link-btn');
+    if (copyLinkBtn) {
+      copyLinkBtn.addEventListener('click', () => {
+        if (bridge && typeof bridge.copyShareLink === 'function') {
+          const res = bridge.copyShareLink();
+          if (typeof res === 'string' && res) {
+            copyToClipboard(res, copyLinkBtn, 'Copy Link');
+          } else {
+            copyLinkBtn.textContent = 'Copied!';
+            setTimeout(() => {
+              if (copyLinkBtn && copyLinkBtn.isConnected) copyLinkBtn.textContent = 'Copy Link';
+            }, 1600);
+          }
+        }
+      });
+    }
 
     const retryBtn = card.querySelector('#cc-retry-btn');
     if (retryBtn) {
@@ -1185,9 +1723,14 @@
     const card = $('completion-card');
     if (!card) return;
     const wasOpen = card.classList.contains('is-open') || !card.hidden;
+    if (!wasOpen) return;
     card.classList.remove('is-open');
     card.hidden = true;
-    if (wasOpen && lastFocusBeforeCompletion && lastFocusBeforeCompletion.isConnected) {
+    const modals = getModals();
+    if (modals) {
+      modals.pop('completion');
+    }
+    if (lastFocusBeforeCompletion && lastFocusBeforeCompletion.isConnected) {
       lastFocusBeforeCompletion.focus();
       lastFocusBeforeCompletion = null;
     }
@@ -1245,9 +1788,19 @@
 
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented) return;
+        const modals = getModals();
+        if (modals && (modals.isOpen('journal') || modals.isOpen('completion'))) {
+          return;
+        }
         if (e.key === 'Escape') {
-          if (isJournalOpen()) closeJournal();
-          else if (isCompletionOpen()) hideCompletionCard();
+          if (isJournalOpen()) {
+            e.preventDefault();
+            closeJournal();
+          } else if (isCompletionOpen()) {
+            e.preventDefault();
+            hideCompletionCard();
+          }
           return;
         }
         if (e.key === 'Tab') {
@@ -1294,6 +1847,10 @@
     clearSeries,
     startSeries,
     handleSeriesStageComplete,
+    startHunt,
+    isHuntActive,
+    getHuntState,
+    abortHunt,
     getLastCompletionContext: function () {
       return lastCompletionContext;
     },

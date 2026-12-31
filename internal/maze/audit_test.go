@@ -147,12 +147,19 @@ func TestAuditWeaveShortestDistancesAndStartBridge(t *testing.T) {
 
 func TestAuditAllSquareAlgosMinDefaultMax(t *testing.T) {
 	reg := NewRegistry()
+	squareTopo, ok := GetTopology(TopologySquare)
+	if !ok {
+		t.Fatal("missing square topology")
+	}
 	sizes := []struct{ w, h int }{
 		{MinSize, MinSize},
 		{21, 15},
 		{MaxWidth, MaxHeight},
 	}
 	for _, info := range reg.List() {
+		if !info.SupportsTopology(squareTopo) {
+			continue
+		}
 		for _, sz := range sizes {
 			res, err := reg.GenerateWithTopology(TopologySquare, info.ID, sz.w, sz.h, 12345)
 			if err != nil {

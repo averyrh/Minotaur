@@ -298,6 +298,14 @@
 
     const favTopo = summary.favoriteTopology;
     const favAlgo = summary.favoriteAlgorithm;
+    const prof = getProfile();
+    const codexUnlocked = (prof && typeof prof.getCodexCount === 'function') ? prof.getCodexCount() : 0;
+    const codexTotal = 24;
+    const huntStats = (prof && typeof prof.getHuntStats === 'function') ? prof.getHuntStats() : null;
+    const huntFloor = huntStats ? (Number(huntStats.bestFloor) || 0) : 0;
+    const huntScore = huntStats ? (Number(huntStats.bestScore) || 0) : 0;
+    const huntRuns = huntStats ? (Number(huntStats.runs) || 0) : 0;
+
     const favHtml = `
       <div class="stats-favorites-grid">
         <div class="stats-favorite-card">
@@ -309,6 +317,16 @@
           <div class="stats-favorite-label">Favorite Algorithm</div>
           <div class="stats-favorite-value">${favAlgo ? escapeHtml(favAlgo.name) : '—'}</div>
           <div class="stats-favorite-sub">${favAlgo ? `${formatNumber(favAlgo.solves)} clears • ${favAlgo.avgEfficiency.toFixed(1)}% avg eff` : 'No runs recorded yet'}</div>
+        </div>
+        <div class="stats-favorite-card">
+          <div class="stats-favorite-label">Codex Progress</div>
+          <div class="stats-favorite-value">${formatNumber(codexUnlocked)} / ${codexTotal}</div>
+          <div class="stats-favorite-sub">${Math.round((codexUnlocked / codexTotal) * 100)}% algorithms discovered</div>
+        </div>
+        <div class="stats-favorite-card">
+          <div class="stats-favorite-label">Best Hunt Floor / Score</div>
+          <div class="stats-favorite-value">${huntFloor > 0 ? `Floor ${formatNumber(huntFloor)}` : '—'}</div>
+          <div class="stats-favorite-sub">${huntFloor > 0 ? `${formatNumber(huntScore)} pts • ${formatNumber(huntRuns)} run${huntRuns === 1 ? '' : 's'}` : 'No Hunt runs yet'}</div>
         </div>
       </div>
     `;
@@ -786,7 +804,10 @@
     }
 
     document.addEventListener('keydown', (e) => {
-      if (!isOpen()) return;
+      if (e.defaultPrevented || !isOpen()) return;
+      if (global.MinotaurModals && typeof global.MinotaurModals.isOpen === 'function' && global.MinotaurModals.isOpen('stats')) {
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         close();
@@ -819,6 +840,14 @@
     if (bridge && typeof bridge.onToggle === 'function') {
       bridge.onToggle(true);
     }
+    if (global.MinotaurModals && typeof global.MinotaurModals.push === 'function') {
+      const dialog = modal.querySelector('[role="dialog"]') || modal;
+      global.MinotaurModals.push('stats', {
+        el: dialog,
+        onClose: close,
+        opener: lastFocusBeforeOpen,
+      });
+    }
     const focusTarget = modal.querySelector('[data-stats-tab].is-active') || modal.querySelector('[data-stats-close]');
     if (focusTarget && typeof focusTarget.focus === 'function') {
       focusTarget.focus();
@@ -832,6 +861,9 @@
     modal.hidden = true;
     modal.classList.add('hidden');
     modal.setAttribute('aria-hidden', 'true');
+    if (global.MinotaurModals && typeof global.MinotaurModals.pop === 'function') {
+      global.MinotaurModals.pop('stats');
+    }
     if (bridge && typeof bridge.onToggle === 'function') {
       bridge.onToggle(false);
     }

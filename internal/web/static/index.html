@@ -9,7 +9,9 @@
     (() => {
       try {
         const saved = localStorage.getItem('minotaur.theme');
-        if (saved && /^(amber|forest|parchment|crimson|slate|dungeon|amethyst|oceanic|cyberpunk|terminal|blueprint|alabaster)$/.test(saved)) {
+        if (saved === 'auto') {
+          document.documentElement.dataset.theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'parchment' : 'amber';
+        } else if (saved && /^(amber|forest|parchment|crimson|slate|dungeon|amethyst|oceanic|cyberpunk|terminal|blueprint|alabaster)$/.test(saved)) {
           document.documentElement.dataset.theme = saved;
         }
         if (window.__MINOTAUR_DESKTOP__ && window.__MINOTAUR_DESKTOP__.frameless) {
@@ -96,6 +98,13 @@
               <path d="M9 7h7M9 11h5" />
             </svg>
           </button>
+          <button id="codex-btn" class="hud-icon-btn codex-trigger" type="button" title="Algorithm Codex (B)" aria-label="Open Algorithm Codex" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            </svg>
+            <span id="codex-unread-dot" class="codex-unread-dot hidden" aria-hidden="true"></span>
+          </button>
           <button id="settings-btn" class="hud-icon-btn settings-trigger" type="button" title="Settings &amp; Themes (O)" aria-label="Open settings" aria-haspopup="dialog" aria-expanded="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
@@ -114,6 +123,14 @@
               <line x1="17" y1="9" x2="23" y2="15" />
             </svg>
           </button>
+          <button id="screensaver-btn" class="hud-icon-btn" type="button" title="Screensaver Showcase (Shift+S)" aria-label="Start Screensaver Showcase" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+              <polygon points="10 7.5 15.5 10 10 12.5" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
           <button id="focus-btn" class="hud-icon-btn" type="button" title="Focus Mode (F)" aria-label="Toggle Focus Mode" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="15 3 21 3 21 9" />
@@ -124,14 +141,23 @@
           </button>
           </div>
           <div id="win-controls" class="hud-cluster win-controls" role="group" aria-label="Window controls">
-            <button id="win-min-btn" class="win-ctrl-btn" type="button" title="Minimize" aria-label="Minimize window">
+            <button id="win-fullscreen-btn" class="win-ctrl-btn win-ctrl-fullscreen" type="button" title="Exclusive Full Screen (F11 / Alt+Enter)" aria-label="Enter exclusive full screen" aria-pressed="false">
+              <svg class="win-icon-fs-enter" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <path d="M1.5 4.2V1.5h2.7M7.8 1.5h2.7v2.7M10.5 7.8v2.7H7.8M4.2 10.5H1.5V7.8" />
+              </svg>
+              <svg class="win-icon-fs-exit" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <path d="M4.2 1.5v2.7H1.5M10.5 4.2H7.8V1.5M7.8 10.5V7.8h2.7M1.5 7.8h2.7v2.7" />
+              </svg>
+            </button>
+            <span class="win-ctrl-sep" aria-hidden="true"></span>
+            <button id="win-min-btn" class="win-ctrl-btn win-ctrl-desktop-only" type="button" title="Minimize" aria-label="Minimize window">
               <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><line x1="1" y1="6" x2="11" y2="6" /></svg>
             </button>
-            <button id="win-max-btn" class="win-ctrl-btn" type="button" title="Maximize" aria-label="Maximize window">
+            <button id="win-max-btn" class="win-ctrl-btn win-ctrl-desktop-only" type="button" title="Maximize" aria-label="Maximize window">
               <svg class="win-icon-max" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
               <svg class="win-icon-restore" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" shape-rendering="crispEdges" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" /><path d="M3.5 3.5V1.5h7v7h-2" /></svg>
             </button>
-            <button id="win-close-btn" class="win-ctrl-btn win-ctrl-close" type="button" title="Close" aria-label="Close window">
+            <button id="win-close-btn" class="win-ctrl-btn win-ctrl-close win-ctrl-desktop-only" type="button" title="Close" aria-label="Close window">
               <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><line x1="2" y1="2" x2="10" y2="10" /><line x1="10" y1="2" x2="2" y2="10" /></svg>
             </button>
           </div>
@@ -165,10 +191,23 @@
       <!-- Contextual 3D toolbar (in-flow inside top stack) -->
       <div id="cube3d-toolbar" class="cube3d-toolbar hidden" role="toolbar" aria-label="3D view controls">
         <div class="cube3d-tb-group" role="group" aria-label="View mode">
-          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="cutaway" type="button" title="Cutaway view (V)">Cutaway</button>
-          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="slice" type="button" title="Slice view (V)">Slice</button>
-          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="exploded" type="button" title="Exploded floors (V)">Exploded</button>
-          <button class="cube3d-tb-btn cube3d-mode-btn active" data-view-mode="xray" type="button" title="X-Ray wireframe (V)">X-Ray</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn active" data-view-mode="nowalls" type="button" title="Wire path view without walls (V)">No Walls</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="walls" type="button" title="Show raised walls on the selected slice (V)">Walls</button>
+          <button class="cube3d-tb-btn cube3d-mode-btn" data-view-mode="exploded" type="button" title="Exploded floor stacks with walls on every layer (V)">Exploded</button>
+        </div>
+        <div id="cube3d-wire-bar" class="cube3d-tb-group wire-opacity-group" role="group" aria-label="Wire path opacity and contrast">
+          <label class="wire-opacity-label" for="cube3d-wire-opacity" title="Adjust wire path opacity (Cutaway ↔ X-Ray)">Wires</label>
+          <input id="cube3d-wire-opacity" class="wire-opacity-slider" type="range" min="0" max="100" step="5" value="75" aria-label="Wire path opacity" />
+          <span id="cube3d-wire-val" class="wire-opacity-val">75%</span>
+          <span class="wire-bar-sep" aria-hidden="true"></span>
+          <label class="wire-opacity-label" for="cube3d-wire-contrast" title="Increase 3D wireframe contrast against background and crossing wires (double-click to reset)">Contrast</label>
+          <input id="cube3d-wire-contrast" class="wire-opacity-slider" type="range" min="100" max="200" step="5" value="100" aria-label="Wireframe contrast" title="Increase 3D wireframe contrast (double-click to reset to 100%)" />
+          <span id="cube3d-contrast-val" class="wire-opacity-val wire-contrast-val">100%</span>
+        </div>
+        <div id="cube3d-explode-bar" class="cube3d-tb-group wire-opacity-group hidden" role="group" aria-label="3D exploded floor spacing">
+          <label class="wire-opacity-label" for="cube3d-explode-slider" title="Adjust exploded floor spread (double-click to reset)">Spread</label>
+          <input id="cube3d-explode-slider" class="wire-opacity-slider" type="range" min="115" max="360" step="5" value="215" aria-label="Exploded floor spread" />
+          <span id="cube3d-explode-val" class="wire-opacity-val">2.15×</span>
         </div>
         <div id="cube3d-slice-bar" class="cube3d-tb-group cube3d-slice-bar" role="group" aria-label="Slice selector">
           <div id="cube3d-axis-group" class="cube3d-axis-group" role="group" aria-label="Slice axis">
@@ -202,16 +241,26 @@
           <button class="cube3d-tb-btn hyper4d-plane-btn" data-h4-plane="xtz" type="button" title="90° YT rotation · Time T depthwise, Y as portals (Tab)">XTZ</button>
           <button class="cube3d-tb-btn hyper4d-plane-btn" data-h4-plane="xyt" type="button" title="90° ZT rotation · Time T vertical, Z as portals (Tab)">XYT</button>
         </div>
-        <div id="hyper4d-inner-bar" class="cube3d-tb-group" role="group" aria-label="Time Morph display options">
-          <button class="cube3d-tb-btn hyper4d-inner-btn active" data-h4-inner="nowalls" type="button" title="Wirey 3D morph without walls">No Walls</button>
-          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="walls" type="button" title="Show morphing walls on the selected layer">Walls</button>
-          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="exploded" type="button" title="Exploded floor stacks showing morphing walls on every layer">Exploded</button>
+        <div id="hyper4d-inner-bar" class="cube3d-tb-group" role="group" aria-label="4D layer display options">
+          <button class="cube3d-tb-btn hyper4d-inner-btn active" data-h4-inner="nowalls" type="button" title="Wire path view without walls">No Walls</button>
+          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="walls" type="button" title="Show raised walls on the selected layer">Walls</button>
+          <button class="cube3d-tb-btn hyper4d-inner-btn" data-h4-inner="exploded" type="button" title="Exploded floor stacks showing walls on every layer">Exploded</button>
           <span id="hyper4d-w-stepper" class="hyper4d-w-stepper hidden" role="group" aria-label="Wall layer selector">
             <button id="hyper4d-w-prev" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Previous layer ([)" aria-label="Previous layer">−</button>
             <span id="hyper4d-w-label" class="cube3d-slice-label">Z 0/3</span>
             <button id="hyper4d-w-next" class="cube3d-tb-btn cube3d-step-btn" type="button" title="Next layer (])" aria-label="Next layer">+</button>
           </span>
           <button id="hyper4d-ghost-btn" class="cube3d-tb-btn" type="button" title="Toggle adjacent era ghost overlay" aria-pressed="false">Ghost T±1</button>
+        </div>
+        <div id="hyper4d-wire-bar" class="cube3d-tb-group wire-opacity-group" role="group" aria-label="Wire path opacity">
+          <label class="wire-opacity-label" for="hyper4d-wire-opacity" title="Adjust wire path opacity">Wires</label>
+          <input id="hyper4d-wire-opacity" class="wire-opacity-slider" type="range" min="0" max="100" step="5" value="75" aria-label="Wire path opacity" />
+          <span id="hyper4d-wire-val" class="wire-opacity-val">75%</span>
+        </div>
+        <div id="hyper4d-explode-bar" class="cube3d-tb-group wire-opacity-group hidden" role="group" aria-label="4D exploded floor spacing">
+          <label class="wire-opacity-label" for="hyper4d-explode-slider" title="Adjust exploded floor spread (double-click to reset)">Spread</label>
+          <input id="hyper4d-explode-slider" class="wire-opacity-slider" type="range" min="115" max="360" step="5" value="205" aria-label="4D exploded floor spread" />
+          <span id="hyper4d-explode-val" class="wire-opacity-val">2.05×</span>
         </div>
         <div id="hyper4d-gallery-bar" class="cube3d-tb-group hidden" role="group" aria-label="Gallery options">
           <button id="hyper4d-rifts-btn" class="cube3d-tb-btn" type="button" title="Show all temporal rift links" aria-pressed="false">All Rifts</button>
@@ -248,13 +297,22 @@
         <section id="maze-info-panel" class="panel maze-info-panel" aria-label="Current maze info">
           <div class="maze-info-top">
             <span id="status-pill" class="status-pill">Ready</span>
-            <button id="copy-seed-btn" class="hud-seed-btn hidden" type="button" title="Copy current seed" aria-label="Copy current seed">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              <span class="hud-seed-label">Seed</span>
-            </button>
+            <div class="maze-info-actions">
+              <button id="copy-seed-btn" class="hud-seed-btn hidden" type="button" title="Copy current seed" aria-label="Copy current seed">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span class="hud-seed-label">Seed</span>
+              </button>
+              <button id="copy-link-btn" class="hud-seed-btn hidden" type="button" title="Copy shareable link" aria-label="Copy shareable link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+                <span class="hud-seed-label">Link</span>
+              </button>
+            </div>
           </div>
           <div id="status-title" class="status-title maze-info-title">Select an algorithm to begin</div>
           <div id="narration-text" class="narration maze-info-narration" aria-live="polite" aria-atomic="true">Loading algorithms…</div>
@@ -288,6 +346,11 @@
               </button>
             </div>
             <div id="algo-info-body" class="algo-info-body hidden">
+              <div class="algo-meta-extras">
+                <span id="algo-personality-tag" class="badge hidden"></span>
+                <button id="algo-codex-badge" class="badge algo-codex-badge hidden" type="button" title="Open in Algorithm Codex">Locked</button>
+                <button id="algo-recommended-btn" class="link-btn hidden" type="button">Try Recommended</button>
+              </div>
               <p id="algo-how" class="algo-text"></p>
               <p class="algo-bias"><strong>Texture &amp; Bias:</strong> <span id="algo-bias"></span></p>
             </div>
@@ -334,6 +397,16 @@
             </div>
             <div id="chaos-algo-pool" class="chaos-chip-grid" role="group" aria-label="Chaos algorithm pool"></div>
             <p id="chaos-pool-hint" class="chaos-hint hidden"></p>
+          </div>
+
+          <div class="chaos-field">
+            <span class="field-label">Zone Recipes</span>
+            <div class="preset-row chaos-recipe-row" role="group" aria-label="Chaos zone recipes">
+              <button class="preset-btn chaos-recipe-btn" data-recipe="classic_vs_modern" type="button">Classic vs Modern</button>
+              <button class="preset-btn chaos-recipe-btn" data-recipe="organic_vs_grid" type="button">Organic vs Grid</button>
+              <button class="preset-btn chaos-recipe-btn" data-recipe="high_branch" type="button">High Branch</button>
+              <button class="preset-btn chaos-recipe-btn" data-recipe="long_rivers" type="button">Long Rivers</button>
+            </div>
           </div>
         </section>
 
@@ -542,6 +615,18 @@
             <span>Wide Corridors (2×)</span>
           </label>
 
+          <div class="mutator-block">
+            <span class="field-label">Mutators</span>
+            <div id="mutator-row" class="mutator-row" role="group" aria-label="Run mutators">
+              <button class="mutator-chip" data-mutator="crumbling_thread" type="button" aria-pressed="false" title="Cells seal behind you after leaving">Crumbling</button>
+              <button class="mutator-chip" data-mutator="prism_echoes" type="button" aria-pressed="false" title="Echo pulses reveal distant walls briefly">Echoes</button>
+              <button class="mutator-chip" data-mutator="living_labyrinth" type="button" aria-pressed="false" title="Walls shift periodically as you move">Living</button>
+              <button class="mutator-chip" data-mutator="blind_compass" type="button" aria-pressed="false" title="Hides optimal distance until solved">Blind</button>
+            </div>
+          </div>
+
+          <button id="open-hunt-btn" class="btn btn-secondary btn-compact hunt-launch-btn" type="button">Endless Hunt ▸</button>
+
           <div class="action-row">
             <button id="spawn-btn" class="btn btn-accent" type="button" disabled>Spawn Player</button>
             <button id="despawn-btn" class="btn btn-secondary" type="button" disabled>Clear</button>
@@ -697,6 +782,47 @@
         </div>
       </div>
     </footer>
+
+    <!-- Screensaver minimal bottom-left caption pill -->
+    <div id="screensaver-caption" class="screensaver-caption" aria-live="polite" aria-atomic="true">
+      <div class="ss-caption-meta">
+        <span id="ss-caption-dim" class="ss-caption-dim">3D</span>
+        <span id="ss-caption-topo" class="ss-caption-topo">3D Cube</span>
+        <span id="ss-caption-view" class="ss-caption-view">No Walls</span>
+      </div>
+      <div id="ss-caption-algo" class="ss-caption-algo">Recursive Backtracker</div>
+      <div id="ss-scene-dots" class="ss-scene-dots" aria-label="Showcase scene progress"></div>
+      <div class="ss-progress-track" aria-hidden="true">
+        <div id="ss-progress-fill" class="ss-progress-fill"></div>
+      </div>
+    </div>
+
+    <!-- Screensaver bottom-center auto-hiding controls -->
+    <div id="screensaver-controls" class="screensaver-controls" role="toolbar" aria-label="Screensaver playback controls">
+      <button id="ss-prev-btn" class="ss-ctrl-btn" type="button" title="Previous scene (← / P)" aria-label="Previous scene">◀</button>
+      <button id="ss-pause-btn" class="ss-ctrl-btn" type="button" title="Pause or resume (Space)" aria-label="Pause or resume" aria-pressed="false">⏸</button>
+      <button id="ss-next-btn" class="ss-ctrl-btn" type="button" title="Next scene (→ / N)" aria-label="Next scene">▶</button>
+      <span class="ss-ctrl-sep" aria-hidden="true"></span>
+      <button id="ss-view-btn" class="ss-ctrl-btn ss-ctrl-label" type="button" title="Cycle view mode (V)" aria-label="Cycle view mode">View</button>
+      <button id="ss-caption-btn" class="ss-ctrl-btn ss-ctrl-label" type="button" title="Toggle caption (C)" aria-label="Toggle caption" aria-pressed="true">Caption</button>
+      <span class="ss-ctrl-sep" aria-hidden="true"></span>
+      <button id="ss-play-btn" class="ss-ctrl-btn ss-ctrl-play" type="button" title="Play this maze right now" aria-label="Play this maze">Play This Maze</button>
+      <button id="ss-exit-btn" class="ss-ctrl-btn ss-ctrl-exit" type="button" title="Exit screensaver (Esc / Shift+S)" aria-label="Exit screensaver">Exit</button>
+    </div>
+
+    <!-- Floating zone hover tooltip -->
+    <div id="zone-hover-tooltip" class="zone-hover-tooltip hidden" role="tooltip" aria-hidden="true"></div>
+
+    <!-- First-time onboarding micro-tooltip pill -->
+    <div id="onboarding-hint" class="onboarding-hint hidden" role="status" aria-live="polite"></div>
+
+    <!-- Coarse-pointer spatial touch pad -->
+    <div id="touch-spatial-pad" class="touch-spatial-pad hidden" role="group" aria-label="Spatial layer and time touch controls">
+      <button id="touch-up-btn" class="touch-spatial-btn" type="button" data-touch-dir="up" aria-label="Move up">Up (E)</button>
+      <button id="touch-down-btn" class="touch-spatial-btn" type="button" data-touch-dir="down" aria-label="Move down">Down (Q)</button>
+      <button id="touch-past-btn" class="touch-spatial-btn touch-4d-only" type="button" data-touch-dir="past" aria-label="Move past">Past (Z)</button>
+      <button id="touch-future-btn" class="touch-spatial-btn touch-4d-only" type="button" data-touch-dir="future" aria-label="Move future">Future (X)</button>
+    </div>
   </div>
 
   <!-- Non-blocking Floating Right Settings Drawer (live theme preview) -->
@@ -721,6 +847,7 @@
           </div>
         </div>
         <div id="theme-list" class="theme-grid" role="radiogroup" aria-label="Color theme"></div>
+        <button id="theme-auto-btn" class="btn btn-secondary btn-compact theme-auto-btn" type="button" aria-pressed="false">Auto (System Light / Dark)</button>
       </section>
 
       <section class="settings-section settings-prefs-section">
@@ -737,6 +864,17 @@
           <input id="pref-sfx-enabled" type="checkbox" />
           <span>Enable synthesized sound effects (SFX)</span>
         </label>
+        <div class="puzzle-opt-row sfx-volume-row">
+          <label class="field-label" for="pref-sfx-volume">SFX Volume</label>
+          <div class="sfx-vol-wrap">
+            <input id="pref-sfx-volume" type="range" min="0" max="100" step="5" value="70" aria-label="SFX volume percentage" />
+            <span id="pref-sfx-volume-val" class="mono-val">70%</span>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <input id="pref-gallery-contrast" type="checkbox" />
+          <span>High-contrast 4D Gallery &amp; Codex lines</span>
+        </label>
         <label class="toggle-row">
           <input id="pref-show-legend" type="checkbox" />
           <span>Keep color legend expanded by default</span>
@@ -745,6 +883,23 @@
           <input id="pref-compact-hud" type="checkbox" />
           <span>Compact top HUD strip</span>
         </label>
+        <div class="settings-divider" aria-hidden="true"></div>
+        <span class="field-label">Screensaver Showcase</span>
+        <div class="puzzle-opt-row">
+          <label class="field-label" for="pref-screensaver-idle">Idle Auto-Start</label>
+          <select id="pref-screensaver-idle" class="select select-compact">
+            <option value="0" selected>Off</option>
+            <option value="1">1 min</option>
+            <option value="2">2 min</option>
+            <option value="5">5 min</option>
+            <option value="10">10 min</option>
+          </select>
+        </div>
+        <label class="toggle-row">
+          <input id="pref-screensaver-caption" type="checkbox" checked />
+          <span>Show minimal scene caption</span>
+        </label>
+        <button id="launch-screensaver-from-settings" class="btn btn-secondary btn-compact" type="button">Start Screensaver (Shift+S)</button>
         <button id="open-hotkeys-from-settings" class="btn btn-secondary btn-compact" type="button">Keyboard Shortcuts…</button>
       </section>
     </div>
@@ -836,11 +991,48 @@
             <div class="hotkeys-row"><dt><kbd>G</kbd></dt><dd>Toggle Generate drawer</dd></div>
             <div class="hotkeys-row"><dt><kbd>K</kbd></dt><dd>Toggle Navigate drawer</dd></div>
             <div class="hotkeys-row"><dt><kbd>F</kbd></dt><dd>Toggle Focus mode</dd></div>
+            <div class="hotkeys-row"><dt><kbd>F11</kbd> / <kbd>Alt</kbd>+<kbd>Enter</kbd></dt><dd>Toggle Exclusive Full Screen</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>Start / exit Screensaver showcase</dd></div>
             <div class="hotkeys-row"><dt><kbd>L</kbd></dt><dd>Toggle color legend popover</dd></div>
-            <div class="hotkeys-row"><dt><kbd>I</kbd> / <kbd>J</kbd> / <kbd>O</kbd></dt><dd>Stats / Journal / Settings</dd></div>
-            <div class="hotkeys-row"><dt><kbd>?</kbd> / <kbd>Esc</kbd></dt><dd>Shortcuts modal / close active overlay</dd></div>
+            <div class="hotkeys-row"><dt><kbd>I</kbd> / <kbd>J</kbd> / <kbd>B</kbd> / <kbd>O</kbd></dt><dd>Stats / Journal / Algorithm Codex / Settings</dd></div>
+            <div class="hotkeys-row"><dt><kbd>?</kbd> / <kbd>Esc</kbd></dt><dd>Shortcuts modal / close overlay or exit full screen</dd></div>
           </dl>
         </section>
+        <section class="hotkeys-group">
+          <h3>Screensaver Playback</h3>
+          <dl class="hotkeys-list">
+            <div class="hotkeys-row"><dt><kbd>←</kbd>/<kbd>→</kbd> or <kbd>P</kbd>/<kbd>N</kbd></dt><dd>Previous / next showcase scene</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Space</kbd></dt><dd>Pause / resume showcase</dd></div>
+            <div class="hotkeys-row"><dt><kbd>V</kbd> / <kbd>C</kbd></dt><dd>Cycle view mode / toggle caption</dd></div>
+            <div class="hotkeys-row"><dt><kbd>Esc</kbd> / <kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>Exit showcase and restore state</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Algorithm Codex Modal -->
+  <div id="codex-modal" class="modal-backdrop codex-modal hidden" role="presentation" aria-hidden="true" hidden>
+    <div class="codex-dialog" role="dialog" aria-modal="true" aria-labelledby="codex-title">
+      <div class="settings-header codex-header">
+        <div>
+          <h2 id="codex-title">Algorithm Codex</h2>
+          <p class="settings-subtitle">Solve mazes to unlock history, mechanics &amp; Go implementations</p>
+        </div>
+        <div class="codex-header-right">
+          <span id="codex-progress" class="badge badge-accent">0 / 24 Unlocked</span>
+          <button id="codex-close-btn" class="btn btn-secondary settings-close" type="button" data-codex-close title="Close codex (B / Esc)" aria-label="Close Algorithm Codex">&times;</button>
+        </div>
+      </div>
+      <div class="codex-filter-bar" role="group" aria-label="Filter codex entries">
+        <button class="codex-filter-btn is-active" data-codex-filter="all" type="button" aria-pressed="true">All</button>
+        <button class="codex-filter-btn" data-codex-filter="unlocked" type="button" aria-pressed="false">Unlocked</button>
+        <button class="codex-filter-btn" data-codex-filter="locked" type="button" aria-pressed="false">Locked</button>
+        <button class="codex-filter-btn" data-codex-filter="spatial" type="button" aria-pressed="false">3D / 4D</button>
+      </div>
+      <div class="codex-body">
+        <div id="codex-list" class="codex-list" role="listbox" aria-label="Algorithms"></div>
+        <div id="codex-detail" class="codex-detail" role="region" aria-label="Algorithm entry details"></div>
       </div>
     </div>
   </div>
@@ -852,8 +1044,12 @@
   <script src="sfx.js" defer></script>
   <script src="stats.js" defer></script>
   <script src="gamification.js" defer></script>
+  <script src="modal_manager.js" defer></script>
+  <script src="fx.js" defer></script>
+  <script src="codex.js" defer></script>
   <script src="cube3d.js" defer></script>
   <script src="hyper4d.js" defer></script>
+  <script src="screensaver.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

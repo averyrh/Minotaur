@@ -70,6 +70,19 @@ type PlayerState struct {
 	HintsUsed        int           `json:"hintsUsed,omitempty"`
 	UndoCount        int           `json:"undoCount,omitempty"`
 	Summary          *RunSummary   `json:"summary,omitempty"`
+	GuardianSlain    bool          `json:"guardianSlain,omitempty"`
+	Mutators         []string      `json:"mutators,omitempty"`
+	GoalHidden       bool          `json:"goalHidden,omitempty"`
+	SealedCells      []int         `json:"sealedCells,omitempty"`
+	SealedCoords     []maze.Coord  `json:"sealedCoords,omitempty"`
+	MutatedWalls     []uint8       `json:"mutatedWalls,omitempty"`
+	MutatedOpen      []bool        `json:"mutatedOpen,omitempty"`
+	MutatedWalls3D   []uint8       `json:"mutatedWalls3d,omitempty"`
+	MutatedWalls4D   []uint8       `json:"mutatedWalls4d,omitempty"`
+	MutationCount    int           `json:"mutationCount,omitempty"`
+	HasUndoPreview   bool          `json:"hasUndoPreview,omitempty"`
+	UndoPreviewCell  int           `json:"undoPreviewCell,omitempty"`
+	UndoPreviewCoord *maze.Coord   `json:"undoPreviewCoord,omitempty"`
 }
 
 // MoveResult describes the outcome of a single arrow-key move request.
@@ -102,6 +115,8 @@ type Session struct {
 	history          []moveSnapshot
 	backtracks       int
 	revealedSet      map[int]bool
+	sealedSet        map[int]bool
+	mutatorSet       map[string]bool
 	optimalTourPath  []maze.Coord
 	optimalTourCells []int
 }
@@ -249,6 +264,10 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 	s.history = nil
 	s.backtracks = 0
 	s.revealedSet = nil
+	s.sealedSet = nil
+
+	mutators, mutSet := normalizeMutators(opts.Mutators)
+	s.mutatorSet = mutSet
 
 	s.rng = rand.New(rand.NewPCG(s.Result.Seed^0x517cc1b727220a95, s.Result.Seed+1))
 	s.turnCount = 0
@@ -267,6 +286,9 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 	enemies := []Enemy{}
 	if opts.Enemies {
 		enemies = spawnEnemies(s.Result, scale, playStart, playGoal, s.rng)
+		if shouldSpawnGuardian(opts, s.playGrid.Width*s.playGrid.Height) {
+			enemies = spawnGridGuardian(s.Result, s.playGrid, weave, playStart, playGoal, enemies)
+		}
 	}
 
 	p := PlayerState{
@@ -300,15 +322,12 @@ func (s *Session) SpawnWithOptions(opts SpawnOptions) PlayerState {
 		AllowUndo:      opts.AllowUndo,
 		HintsUsed:      0,
 		UndoCount:      0,
+		Mutators:       mutators,
+		GoalHidden:     mutSet != nil && mutSet[MutatorBlindCompass] && playStart != playGoal,
 	}
 
 	if opts.RPG {
-		p.Level = 1
-		p.HP = basePlayerHP
-		p.MaxHP = basePlayerHP
-		p.Attack = basePlayerAttack
-		p.XP = 0
-		p.XPToNext = baseXPToNext
+		applyCarryStatsLocked(&p, opts)
 	}
 
 	s.player = p
@@ -398,6 +417,8 @@ func (s *Session) Despawn() PlayerState {
 	s.history = nil
 	s.backtracks = 0
 	s.revealedSet = nil
+	s.sealedSet = nil
+	s.mutatorSet = nil
 	s.optimalTourPath = nil
 	s.optimalTourCells = nil
 	return s.snapshotLocked()
@@ -467,7 +488,7 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 	}
 
 	mid, next, ok := stepAcrossWeave(s.playGrid, s.activeWeaveLocked(), s.player.Pos, dir)
-	if !ok {
+	if !ok || s.isSealedCoordLocked(next) {
 		return MoveResult{
 			Moved:     false,
 			Blocked:   true,
@@ -531,6 +552,17 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 				s.player.LastEvent = fmt.Sprintf("Defeated %s for %d dmg! +%d XP (%d/%d).", label, s.player.Attack, e.XPReward, s.player.XP, s.player.XPToNext)
 			}
 
+			if e.Kind == EnemyGuardian {
+				s.player.GuardianSlain = true
+				s.dropGuaranteedGridPotionLocked(next)
+				s.player.LastEvent = fmt.Sprintf("SLAIN! The Minotaur Guardian falls (+%d XP) and dropped a Health Potion!", e.XPReward)
+				if leveledUp {
+					s.player.LastEvent += fmt.Sprintf(" LEVEL UP to Lv. %d! HP %d/%d, ATK %d.", s.player.Level, s.player.HP, s.player.MaxHP, s.player.Attack)
+				}
+			}
+
+			healed := s.tryCollectGridPotionLocked(next)
+
 			if next == s.player.Goal {
 				if rem := s.remainingWaystonesLocked(); rem > 0 {
 					s.player.LastEvent += fmt.Sprintf(" Goal sealed — collect %d remaining Waystone(s) first.", rem)
@@ -550,6 +582,7 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 			return MoveResult{
 				Moved:     true,
 				Combat:    true,
+				Healed:    healed,
 				LeveledUp: leveledUp,
 				Direction: dir.String(),
 				Player:    s.snapshotLocked(),
@@ -584,6 +617,7 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 	if s.isVisitedGridLocked(next) {
 		s.backtracks++
 	}
+	prevPos := s.player.Pos
 	s.player.Pos = next
 	s.player.Moves++
 	s.turnCount++
@@ -592,11 +626,15 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 	}
 	s.player.Visited = append(s.player.Visited, next)
 
+	s.maybeSealGridLeafLocked(prevPos)
+
 	healed := s.tryCollectGridPotionLocked(next)
 
+	collectedWS := false
 	for i := range s.player.Waystones {
 		if !s.player.Waystones[i].Collected && s.player.Waystones[i].Pos == next {
 			s.player.Waystones[i].Collected = true
+			collectedWS = true
 			rem := s.remainingWaystonesLocked()
 			if rem == 0 {
 				s.player.LastEvent = "All Waystones gathered! The Goal is now unlocked."
@@ -605,6 +643,8 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 			}
 		}
 	}
+
+	s.checkBlindCompassLocked(collectedWS)
 
 	if next == s.player.Goal {
 		if rem := s.remainingWaystonesLocked(); rem > 0 {
@@ -616,12 +656,18 @@ func (s *Session) Move(dir maze.Direction) (MoveResult, error) {
 			}
 			s.buildSummaryLocked()
 		}
-	} else if s.player.EnemiesEnabled {
-		s.stepEnemiesLocked(0)
-		s.maybeSpawnGridPotionLocked()
+	} else {
+		if s.player.EnemiesEnabled {
+			s.stepEnemiesLocked(0)
+			s.maybeSpawnGridPotionLocked()
+		}
+		s.maybeMutateLabyrinthLocked()
 	}
 
 	s.recomputeFogLocked()
+	if collectedWS {
+		s.triggerPrismEchoesGridLocked(next)
+	}
 
 	return MoveResult{
 		Moved:     true,
@@ -646,10 +692,69 @@ func (s *Session) snapshotLocked() PlayerState {
 	visitedCells := make([]int, len(s.player.VisitedCells))
 	copy(visitedCells, s.player.VisitedCells)
 	enemies := make([]Enemy, len(s.player.Enemies))
-	copy(enemies, s.player.Enemies)
+	for i, e := range s.player.Enemies {
+		ec := e
+		if e.ChargeTarget != nil {
+			ct := *e.ChargeTarget
+			ec.ChargeTarget = &ct
+		}
+		enemies[i] = ec
+	}
 	potions := make([]Potion, len(s.player.Potions))
 	copy(potions, s.player.Potions)
 	cp := s.player
+	if s.hasMutatorLocked(MutatorBlindCompass) && cp.GoalHidden && cp.HintsUsed > 0 {
+		cp.GoalHidden = false
+		s.player.GoalHidden = false
+	}
+	if len(s.player.Mutators) > 0 {
+		muts := make([]string, len(s.player.Mutators))
+		copy(muts, s.player.Mutators)
+		cp.Mutators = muts
+	}
+	if len(s.player.SealedCells) > 0 {
+		sc := make([]int, len(s.player.SealedCells))
+		copy(sc, s.player.SealedCells)
+		cp.SealedCells = sc
+	}
+	if len(s.player.SealedCoords) > 0 {
+		sco := make([]maze.Coord, len(s.player.SealedCoords))
+		copy(sco, s.player.SealedCoords)
+		cp.SealedCoords = sco
+	}
+	if len(s.player.MutatedWalls) > 0 {
+		mw := make([]uint8, len(s.player.MutatedWalls))
+		copy(mw, s.player.MutatedWalls)
+		cp.MutatedWalls = mw
+	}
+	if len(s.player.MutatedOpen) > 0 {
+		mo := make([]bool, len(s.player.MutatedOpen))
+		copy(mo, s.player.MutatedOpen)
+		cp.MutatedOpen = mo
+	}
+	if len(s.player.MutatedWalls3D) > 0 {
+		mw3 := make([]uint8, len(s.player.MutatedWalls3D))
+		copy(mw3, s.player.MutatedWalls3D)
+		cp.MutatedWalls3D = mw3
+	}
+	if len(s.player.MutatedWalls4D) > 0 {
+		mw4 := make([]uint8, len(s.player.MutatedWalls4D))
+		copy(mw4, s.player.MutatedWalls4D)
+		cp.MutatedWalls4D = mw4
+	}
+	if cp.AllowUndo && len(s.history) > 0 {
+		top := s.history[len(s.history)-1]
+		cp.HasUndoPreview = true
+		cp.UndoPreviewCell = top.posCell
+		if s.polyGraph == nil {
+			c := top.pos
+			cp.UndoPreviewCoord = &c
+		}
+	} else {
+		cp.HasUndoPreview = false
+		cp.UndoPreviewCell = 0
+		cp.UndoPreviewCoord = nil
+	}
 	cp.Visited = visited
 	cp.VisitedCells = visitedCells
 	cp.Enemies = enemies

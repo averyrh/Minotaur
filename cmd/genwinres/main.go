@@ -6,7 +6,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/binary"
 	"flag"
 	"fmt"
 	"image"
@@ -16,57 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-)
 
-const (
-	rtIcon      uint32 = 3
-	rtGroupIcon uint32 = 14
-	rtManifest  uint32 = 24
-	langEnUS    uint32 = 0x0409
-
-	imgRelAMD64Addr32NB uint16 = 3
-	imgRelARM64Addr32NB uint16 = 2
-	imgRelI386Dir32NB   uint16 = 7
-
-	machineAMD64 uint16 = 0x8664
-	machineARM64 uint16 = 0xAA64
-	machineI386  uint16 = 0x014C
-
-	// IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
-	sectionCharacteristics uint32 = 0x40000040
+	"minotaur/internal/winres"
 )
 
 var iconSizes = []int{16, 32, 48, 256}
-
-var manifestXML = []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="Minotaur.Desktop" type="win32"/>
-  <description>Minotaur — Maze Generation Algorithm Showcase</description>
-  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
-    <security>
-      <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
-      </requestedPrivileges>
-    </security>
-  </trustInfo>
-  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-    <application>
-      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
-    </application>
-  </compatibility>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings>
-      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
-    </windowsSettings>
-  </application>
-  <dependency>
-    <dependentAssembly>
-      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
-    </dependentAssembly>
-  </dependency>
-</assembly>
-`)
 
 func main() {
 	outPath := flag.String("out", "", "Output .syso file path (required)")
@@ -79,17 +32,23 @@ func main() {
 		os.Exit(2)
 	}
 
-	pngs := make([][]byte, len(iconSizes))
-	for i, sz := range iconSizes {
-		data, err := renderIconPNG(sz)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "genwinres: render %dx%d icon: %v\n", sz, sz, err)
-			os.Exit(1)
-		}
-		pngs[i] = data
+	icons, err := buildMinotaurIcons()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "genwinres: %v\n", err)
+		os.Exit(1)
 	}
 
-	coff, err := buildResourceCOFF(*arch, pngs, iconSizes, manifestXML)
+	manifest, err := buildMinotaurManifest()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "genwinres: build manifest: %v\n", err)
+		os.Exit(1)
+	}
+
+	coff, err := winres.BuildCOFF(winres.Options{
+		Arch:     winres.Arch(*arch),
+		Icons:    icons,
+		Manifest: manifest,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "genwinres: build COFF: %v\n", err)
 		os.Exit(1)
@@ -105,7 +64,11 @@ func main() {
 	}
 
 	if *icoPath != "" {
-		ico := buildICO(pngs, iconSizes)
+		ico, err := winres.BuildICO(icons)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "genwinres: build ICO: %v\n", err)
+			os.Exit(1)
+		}
 		if err := os.MkdirAll(filepath.Dir(*icoPath), 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "genwinres: mkdir %s: %v\n", filepath.Dir(*icoPath), err)
 			os.Exit(1)
@@ -115,6 +78,29 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+func buildMinotaurIcons() ([]winres.IconImage, error) {
+	icons := make([]winres.IconImage, len(iconSizes))
+	for i, sz := range iconSizes {
+		data, err := renderIconPNG(sz)
+		if err != nil {
+			return nil, fmt.Errorf("render %dx%d icon: %w", sz, sz, err)
+		}
+		icons[i] = winres.IconImage{Size: sz, PNG: data}
+	}
+	return icons, nil
+}
+
+func buildMinotaurManifest() ([]byte, error) {
+	return winres.BuildManifest(winres.ManifestOptions{
+		Name:             "Minotaur.Desktop",
+		Version:          "1.0.0.0",
+		Description:      "Minotaur — Maze Generation Algorithm Showcase",
+		ExecutionLevel:   "asInvoker",
+		PerMonitorV2:     true,
+		CommonControlsV6: true,
+	})
 }
 
 // renderIconPNG renders the Minotaur labyrinth badge matching the web favicon
@@ -211,275 +197,4 @@ func clampByte(v float64) uint8 {
 		return 255
 	}
 	return uint8(math.Round(v))
-}
-
-func buildGroupIconDir(pngs [][]byte, sizes []int) []byte {
-	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))          // idReserved
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))          // idType (1 = icon)
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(len(sizes))) // idCount
-	for i, sz := range sizes {
-		var w, h uint8
-		if sz < 256 {
-			w = uint8(sz)
-			h = uint8(sz)
-		}
-		// GRPICONDIRENTRY is 14 bytes (nID is uint16).
-		_ = buf.WriteByte(w)                                              // bWidth (0 means 256)
-		_ = buf.WriteByte(h)                                              // bHeight (0 means 256)
-		_ = buf.WriteByte(0)                                              // bColorCount
-		_ = buf.WriteByte(0)                                              // bReserved
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))            // wPlanes
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(32))           // wBitCount
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(pngs[i]))) // dwBytesInRes
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(i+1))          // nID (RT_ICON ID)
-	}
-	return buf.Bytes()
-}
-
-func buildICO(pngs [][]byte, sizes []int) []byte {
-	const headerSize = 6
-	const entrySize = 16
-	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(len(sizes)))
-
-	offset := uint32(headerSize + entrySize*len(sizes))
-	for i, sz := range sizes {
-		var w, h uint8
-		if sz < 256 {
-			w = uint8(sz)
-			h = uint8(sz)
-		}
-		_ = buf.WriteByte(w)
-		_ = buf.WriteByte(h)
-		_ = buf.WriteByte(0)
-		_ = buf.WriteByte(0)
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(32))
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(pngs[i])))
-		_ = binary.Write(&buf, binary.LittleEndian, offset)
-		offset += uint32(len(pngs[i]))
-	}
-	for _, data := range pngs {
-		_, _ = buf.Write(data)
-	}
-	return buf.Bytes()
-}
-
-type resItem struct {
-	id   uint32
-	data []byte
-}
-
-type resTypeGroup struct {
-	resType uint32
-	items   []resItem
-}
-
-type reloc struct {
-	virtualAddr uint32
-	symbolIndex uint32
-	relocType   uint16
-}
-
-func archCOFFParams(arch string) (machine uint16, relocType uint16, err error) {
-	switch arch {
-	case "amd64":
-		return machineAMD64, imgRelAMD64Addr32NB, nil
-	case "arm64":
-		return machineARM64, imgRelARM64Addr32NB, nil
-	case "386":
-		return machineI386, imgRelI386Dir32NB, nil
-	default:
-		return 0, 0, fmt.Errorf("unsupported target architecture %q", arch)
-	}
-}
-
-func buildResourceCOFF(arch string, iconPNGs [][]byte, sizes []int, manifest []byte) ([]byte, error) {
-	if len(iconPNGs) != len(sizes) || len(iconPNGs) == 0 {
-		return nil, fmt.Errorf("iconPNGs and sizes must be non-empty and equal length")
-	}
-
-	machine, relocType, err := archCOFFParams(arch)
-	if err != nil {
-		return nil, err
-	}
-
-	// Resource types must be sorted strictly ascending by numeric ID.
-	iconItems := make([]resItem, len(iconPNGs))
-	for i, p := range iconPNGs {
-		iconItems[i] = resItem{id: uint32(i + 1), data: p}
-	}
-	groups := []resTypeGroup{
-		{
-			resType: rtIcon,
-			items:   iconItems,
-		},
-		{
-			resType: rtGroupIcon,
-			items:   []resItem{{id: 1, data: buildGroupIconDir(iconPNGs, sizes)}},
-		},
-		{
-			resType: rtManifest,
-			items:   []resItem{{id: 1, data: manifest}},
-		},
-	}
-
-	const (
-		dirHeaderSize = 16
-		dirEntrySize  = 8
-		dataEntrySize = 16
-		subdirFlag    = uint32(0x80000000)
-	)
-
-	// Calculate exact layout offsets inside .rsrc.
-	rootDirOff := uint32(0)
-	cursor := dirHeaderSize + uint32(len(groups))*dirEntrySize
-
-	idDirOffs := make([]uint32, len(groups))
-	for gi, g := range groups {
-		idDirOffs[gi] = cursor
-		cursor += dirHeaderSize + uint32(len(g.items))*dirEntrySize
-	}
-
-	langDirOffs := make([][]uint32, len(groups))
-	for gi, g := range groups {
-		langDirOffs[gi] = make([]uint32, len(g.items))
-		for ii := range g.items {
-			langDirOffs[gi][ii] = cursor
-			cursor += dirHeaderSize + dirEntrySize
-		}
-	}
-
-	dataEntryOffs := make([][]uint32, len(groups))
-	for gi, g := range groups {
-		dataEntryOffs[gi] = make([]uint32, len(g.items))
-		for ii := range g.items {
-			dataEntryOffs[gi][ii] = cursor
-			cursor += dataEntrySize
-		}
-	}
-
-	payloadOffs := make([][]uint32, len(groups))
-	for gi, g := range groups {
-		payloadOffs[gi] = make([]uint32, len(g.items))
-		for ii, item := range g.items {
-			cursor = align4(cursor)
-			payloadOffs[gi][ii] = cursor
-			cursor += uint32(len(item.data))
-		}
-	}
-	rsrcSize := align4(cursor)
-
-	rsrc := make([]byte, rsrcSize)
-	writeDirHeader := func(off uint32, idEntries uint16) {
-		// Characteristics, TimeDateStamp, MajorVersion, MinorVersion, NumberOfNamedEntries, NumberOfIdEntries
-		binary.LittleEndian.PutUint16(rsrc[off+12:], 0)
-		binary.LittleEndian.PutUint16(rsrc[off+14:], idEntries)
-	}
-	writeDirEntry := func(off uint32, id uint32, target uint32) {
-		binary.LittleEndian.PutUint32(rsrc[off:], id)
-		binary.LittleEndian.PutUint32(rsrc[off+4:], target)
-	}
-
-	// Root directory (Level 1: Type).
-	writeDirHeader(rootDirOff, uint16(len(groups)))
-	for gi, g := range groups {
-		writeDirEntry(rootDirOff+dirHeaderSize+uint32(gi)*dirEntrySize, g.resType, subdirFlag|idDirOffs[gi])
-	}
-
-	var relocs []reloc
-	for gi, g := range groups {
-		// Level 2: ID directory.
-		writeDirHeader(idDirOffs[gi], uint16(len(g.items)))
-		for ii, item := range g.items {
-			writeDirEntry(idDirOffs[gi]+dirHeaderSize+uint32(ii)*dirEntrySize, item.id, subdirFlag|langDirOffs[gi][ii])
-
-			// Level 3: Language directory.
-			writeDirHeader(langDirOffs[gi][ii], 1)
-			writeDirEntry(langDirOffs[gi][ii]+dirHeaderSize, langEnUS, dataEntryOffs[gi][ii])
-
-			// IMAGE_RESOURCE_DATA_ENTRY
-			deOff := dataEntryOffs[gi][ii]
-			binary.LittleEndian.PutUint32(rsrc[deOff:], payloadOffs[gi][ii])      // OffsetToData (relocated)
-			binary.LittleEndian.PutUint32(rsrc[deOff+4:], uint32(len(item.data))) // Size
-			binary.LittleEndian.PutUint32(rsrc[deOff+8:], 0)                      // CodePage
-			binary.LittleEndian.PutUint32(rsrc[deOff+12:], 0)                     // Reserved
-
-			relocs = append(relocs, reloc{
-				virtualAddr: deOff,
-				symbolIndex: 0,
-				relocType:   relocType,
-			})
-
-			copy(rsrc[payloadOffs[gi][ii]:], item.data)
-		}
-	}
-
-	const (
-		coffHeaderSize    = 20
-		sectionHeaderSize = 40
-		relocSize         = 10
-		symbolSize        = 18
-	)
-
-	ptrToRawData := uint32(coffHeaderSize + sectionHeaderSize)
-	ptrToRelocs := ptrToRawData + uint32(len(rsrc))
-	ptrToSymTab := ptrToRelocs + uint32(len(relocs))*relocSize
-
-	var out bytes.Buffer
-	// IMAGE_FILE_HEADER (20 bytes)
-	_ = binary.Write(&out, binary.LittleEndian, machine)
-	_ = binary.Write(&out, binary.LittleEndian, uint16(1))   // NumberOfSections
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))   // TimeDateStamp
-	_ = binary.Write(&out, binary.LittleEndian, ptrToSymTab) // PointerToSymbolTable
-	_ = binary.Write(&out, binary.LittleEndian, uint32(1))   // NumberOfSymbols
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0))   // SizeOfOptionalHeader
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0))   // Characteristics
-
-	// IMAGE_SECTION_HEADER (40 bytes)
-	var name [8]byte
-	copy(name[:], ".rsrc")
-	_, _ = out.Write(name[:])
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))              // VirtualSize (0 in object files)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))              // VirtualAddress
-	_ = binary.Write(&out, binary.LittleEndian, uint32(len(rsrc)))      // SizeOfRawData
-	_ = binary.Write(&out, binary.LittleEndian, ptrToRawData)           // PointerToRawData
-	_ = binary.Write(&out, binary.LittleEndian, ptrToRelocs)            // PointerToRelocations
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))              // PointerToLinenumbers
-	_ = binary.Write(&out, binary.LittleEndian, uint16(len(relocs)))    // NumberOfRelocations
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0))              // NumberOfLinenumbers
-	_ = binary.Write(&out, binary.LittleEndian, sectionCharacteristics) // Characteristics
-
-	// Section raw data (.rsrc)
-	_, _ = out.Write(rsrc)
-
-	// Relocations (10 bytes each)
-	for _, r := range relocs {
-		_ = binary.Write(&out, binary.LittleEndian, r.virtualAddr)
-		_ = binary.Write(&out, binary.LittleEndian, r.symbolIndex)
-		_ = binary.Write(&out, binary.LittleEndian, r.relocType)
-	}
-
-	// Symbol table: 1 static section symbol for ".rsrc" (18 bytes)
-	_, _ = out.Write(name[:])
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // Value
-	_ = binary.Write(&out, binary.LittleEndian, int16(1))  // SectionNumber (1-based)
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0)) // Type
-	_ = out.WriteByte(3)                                   // StorageClass (IMAGE_SYM_CLASS_STATIC)
-	_ = out.WriteByte(0)                                   // NumberOfAuxSymbols
-
-	// Empty string table (4-byte size field = 4)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(4))
-
-	return out.Bytes(), nil
-}
-
-func align4(n uint32) uint32 {
-	if rem := n % 4; rem != 0 {
-		return n + (4 - rem)
-	}
-	return n
 }

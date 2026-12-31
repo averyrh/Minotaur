@@ -7,13 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
+
+	"minotaur/internal/loopback"
 )
 
 const (
@@ -96,39 +97,14 @@ func defaultDataDir() (string, error) {
 	return filepath.Join(cfg, appDirName), nil
 }
 
-func startServer(preferredAddr string, handler http.Handler) (*http.Server, string, error) {
+func startServer(preferredAddr string, handler http.Handler) (*loopback.Server, error) {
 	if handler == nil {
-		return nil, "", errors.New("desktop: HTTP handler is required")
+		return nil, errors.New("desktop: HTTP handler is required")
 	}
-
-	var ln net.Listener
-	var err error
-	if preferredAddr != "" {
-		ln, err = net.Listen("tcp", preferredAddr)
-	}
-	if ln == nil {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return nil, "", fmt.Errorf("desktop: listen loopback: %w", err)
-		}
-	}
-
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
-	go func() {
-		_ = srv.Serve(ln)
-	}()
-
-	return srv, "http://" + ln.Addr().String(), nil
+	return loopback.Start(handler, loopback.Options{PreferredAddr: preferredAddr})
 }
 
-func shutdownServer(srv *http.Server) {
+func shutdownServer(srv *loopback.Server) {
 	if srv == nil {
 		return
 	}

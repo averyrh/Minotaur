@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"sort"
 	"strings"
+
+	"minotaur/internal/noisefx"
 )
 
 // Supported regional partitioning layouts for Chaos multi-algorithm generation.
@@ -1394,7 +1396,7 @@ func chaosSquareOriginShift(grid *Grid, owner []int, zoneID int, cells []Coord, 
 }
 
 func chaosSquareNoiseMST(grid *Grid, owner []int, zoneID int, cells []Coord, tag string, rec *StepRecorder, rng *rand.Rand) {
-	noise := newNoise2D(rng)
+	noiseSeed := rng.Uint64()
 	localIdx := make(map[int]int, len(cells))
 	for i, c := range cells {
 		localIdx[grid.Index(c)] = i
@@ -1410,11 +1412,11 @@ func chaosSquareNoiseMST(grid *Grid, owner []int, zoneID int, cells []Coord, tag
 	const freq = 0.34
 	for i, c := range cells {
 		if east, ok := grid.Neighbor(c, East); ok && owner[grid.Index(east)] == zoneID {
-			w := noise.fbm((float64(c.X)+0.5)*freq, float64(c.Y)*freq) + 0.04*rng.Float64()
+			w := noisefx.FBM2D((float64(c.X)+0.5)*freq, float64(c.Y)*freq, 2, noiseSeed) + 0.04*rng.Float64()
 			edges = append(edges, wEdge{a: c, b: east, dir: East, la: i, lb: localIdx[grid.Index(east)], weight: w})
 		}
 		if south, ok := grid.Neighbor(c, South); ok && owner[grid.Index(south)] == zoneID {
-			w := noise.fbm(float64(c.X)*freq, (float64(c.Y)+0.5)*freq) + 0.04*rng.Float64()
+			w := noisefx.FBM2D(float64(c.X)*freq, (float64(c.Y)+0.5)*freq, 2, noiseSeed) + 0.04*rng.Float64()
 			edges = append(edges, wEdge{a: c, b: south, dir: South, la: i, lb: localIdx[grid.Index(south)], weight: w})
 		}
 	}

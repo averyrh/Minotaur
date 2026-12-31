@@ -27,9 +27,10 @@ type Registry struct {
 	byID  map[string]Generator
 }
 
-// NewRegistry constructs a Registry containing all eleven built-in algorithms,
+// NewRegistry constructs a Registry containing all 24 built-in algorithms,
 // ordered thoughtfully from classic carving techniques to unbiased walks,
-// wall-adding division, streaming row builders, and biased baselines.
+// wall-adding division, streaming row builders, biased baselines, and
+// 3D/4D topological generators.
 func NewRegistry() *Registry {
 	generators := []Generator{
 		DFSGenerator{},
@@ -52,6 +53,10 @@ func NewRegistry() *Registry {
 		CellularAutomataGenerator{},
 		WeaveGenerator{},
 		ChaosGenerator{},
+		KnottedCorridorGenerator{},
+		Honeycomb24CellGenerator{},
+		HopfFibrationGenerator{},
+		KleinBottleGenerator{},
 	}
 
 	byID := make(map[string]Generator, len(generators))
@@ -70,6 +75,10 @@ func (r *Registry) List() []AlgorithmInfo {
 	for i, gen := range r.order {
 		info := gen.Info()
 		info.ChaosScope = chaosScopeFor(info.ID)
+		if entry, ok := codexByID[info.ID]; ok {
+			info.PersonalityTag = entry.PersonalityTag
+			info.RecommendedTopology = entry.RecommendedTopology
+		}
 		out[i] = info
 	}
 	return out
@@ -106,6 +115,17 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 	gen, ok := r.Get(algoID)
 	if !ok {
 		return nil, fmt.Errorf("unknown algorithm %q", algoID)
+	}
+
+	if !gen.Info().SupportsTopology(topoInfo) {
+		info := gen.Info()
+		if info.GridOnly {
+			return nil, fmt.Errorf("algorithm %q only supports the square grid topology", algoID)
+		}
+		if info.MinDimension > 0 && topoInfo.Dimension < info.MinDimension {
+			return nil, fmt.Errorf("algorithm %q requires at least %dD topology, got %s (%dD)", algoID, info.MinDimension, topology, topoInfo.Dimension)
+		}
+		return nil, fmt.Errorf("algorithm %q does not support topology %q", algoID, topology)
 	}
 
 	if width < topoInfo.MinWidth || width > topoInfo.MaxWidth {
@@ -186,10 +206,6 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 		}, nil
 	}
 
-	if gen.Info().GridOnly {
-		return nil, fmt.Errorf("algorithm %q only supports the square grid topology", algoID)
-	}
-
 	if Is3DTopology(topology) {
 		depth := topoInfo.DefaultDepth
 		if opts != nil && opts.Depth != 0 {
@@ -213,6 +229,16 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 			)
 			if algoID == "chaos" {
 				initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+			} else if isSpatialExclusiveAlgo(algoID) {
+				var sres SpatialAlgorithmResult
+				sres, err = runSpatialExclusiveAlgorithm(algoID, poly, SpatialContext{
+					Topology:  topology,
+					Dimension: 3,
+					Width:     width,
+					Height:    height,
+					Depth:     depth,
+				}, rng)
+				initialOpen, initialStates, steps, zones, cellZones, chaosLayout = sres.InitialOpen, sres.InitialStates, sres.Steps, sres.Zones, sres.CellZones, sres.ZoneLabel
 			} else {
 				initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
 			}
@@ -277,6 +303,18 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 		)
 		if algoID == "chaos" {
 			initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+		} else if isSpatialExclusiveAlgo(algoID) {
+			var sres SpatialAlgorithmResult
+			sres, err = runSpatialExclusiveAlgorithm(algoID, poly, SpatialContext{
+				Topology:   topology,
+				Dimension:  3,
+				Width:      width,
+				Height:     height,
+				Depth:      depth,
+				IsPrism:    true,
+				LayerCells: len(basePoly.Cells),
+			}, rng)
+			initialOpen, initialStates, steps, zones, cellZones, chaosLayout = sres.InitialOpen, sres.InitialStates, sres.Steps, sres.Zones, sres.CellZones, sres.ZoneLabel
 		} else {
 			initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
 		}
@@ -358,6 +396,17 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 			)
 			if algoID == "chaos" {
 				initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+			} else if isSpatialExclusiveAlgo(algoID) {
+				var sres SpatialAlgorithmResult
+				sres, err = runSpatialExclusiveAlgorithm(algoID, poly, SpatialContext{
+					Topology:  topology,
+					Dimension: 4,
+					Width:     width,
+					Height:    height,
+					Depth:     depth,
+					SizeT:     sizeT,
+				}, rng)
+				initialOpen, initialStates, steps, zones, cellZones, chaosLayout = sres.InitialOpen, sres.InitialStates, sres.Steps, sres.Zones, sres.CellZones, sres.ZoneLabel
 			} else {
 				initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
 			}
@@ -424,6 +473,19 @@ func (r *Registry) GenerateWithOptions(topology, algoID string, width, height in
 		)
 		if algoID == "chaos" {
 			initialOpen, initialStates, steps, zones, cellZones, chaosLayout, err = generatePolyChaos(topology, poly, rng, chaosOpts)
+		} else if isSpatialExclusiveAlgo(algoID) {
+			var sres SpatialAlgorithmResult
+			sres, err = runSpatialExclusiveAlgorithm(algoID, poly, SpatialContext{
+				Topology:   topology,
+				Dimension:  4,
+				Width:      width,
+				Height:     height,
+				Depth:      depth,
+				SizeT:      sizeT,
+				IsPrism:    true,
+				LayerCells: len(basePoly.Cells),
+			}, rng)
+			initialOpen, initialStates, steps, zones, cellZones, chaosLayout = sres.InitialOpen, sres.InitialStates, sres.Steps, sres.Zones, sres.CellZones, sres.ZoneLabel
 		} else {
 			initialOpen, initialStates, steps, err = runPolyAlgorithm(algoID, poly, rng)
 		}

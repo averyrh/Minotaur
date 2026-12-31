@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"image/png"
 	"testing"
+
+	"minotaur/internal/winres"
 )
 
 func TestRenderIconPNG(t *testing.T) {
@@ -40,31 +42,41 @@ func TestRenderIconPNG(t *testing.T) {
 }
 
 func TestManifestXMLValid(t *testing.T) {
+	manifest, err := buildMinotaurManifest()
+	if err != nil {
+		t.Fatalf("buildMinotaurManifest: %v", err)
+	}
 	var parsed any
-	if err := xml.Unmarshal(manifestXML, &parsed); err != nil {
-		t.Fatalf("manifestXML failed XML parse: %v", err)
+	if err := xml.Unmarshal(manifest, &parsed); err != nil {
+		t.Fatalf("manifest failed XML parse: %v", err)
 	}
-	if !bytes.Contains(manifestXML, []byte("PerMonitorV2")) {
-		t.Error("manifestXML missing PerMonitorV2 dpiAwareness")
+	if !bytes.Contains(manifest, []byte("PerMonitorV2")) {
+		t.Error("manifest missing PerMonitorV2 dpiAwareness")
 	}
-	if !bytes.Contains(manifestXML, []byte("Microsoft.Windows.Common-Controls")) {
-		t.Error("manifestXML missing Common-Controls v6 dependency")
+	if !bytes.Contains(manifest, []byte("Microsoft.Windows.Common-Controls")) {
+		t.Error("manifest missing Common-Controls v6 dependency")
 	}
 }
 
 func TestBuildResourceCOFF(t *testing.T) {
-	pngs := make([][]byte, len(iconSizes))
-	for i, sz := range iconSizes {
-		data, err := renderIconPNG(sz)
-		if err != nil {
-			t.Fatalf("renderIconPNG(%d): %v", sz, err)
-		}
-		pngs[i] = data
+	const machineAMD64 uint16 = 0x8664
+
+	icons, err := buildMinotaurIcons()
+	if err != nil {
+		t.Fatalf("buildMinotaurIcons: %v", err)
+	}
+	manifest, err := buildMinotaurManifest()
+	if err != nil {
+		t.Fatalf("buildMinotaurManifest: %v", err)
 	}
 
-	coff, err := buildResourceCOFF("amd64", pngs, iconSizes, manifestXML)
+	coff, err := winres.BuildCOFF(winres.Options{
+		Arch:     winres.ArchAMD64,
+		Icons:    icons,
+		Manifest: manifest,
+	})
 	if err != nil {
-		t.Fatalf("buildResourceCOFF: %v", err)
+		t.Fatalf("winres.BuildCOFF: %v", err)
 	}
 
 	if len(coff) < 60 {
@@ -94,7 +106,10 @@ func TestBuildResourceCOFF(t *testing.T) {
 		t.Errorf("numRelocs: got %d, want %d", numRelocs, wantRelocs)
 	}
 
-	grp := buildGroupIconDir(pngs, iconSizes)
+	grp, err := winres.BuildGroupIconDir(icons)
+	if err != nil {
+		t.Fatalf("winres.BuildGroupIconDir: %v", err)
+	}
 	if len(grp) != 6+14*len(iconSizes) {
 		t.Fatalf("GRPICONDIR length: got %d, want %d", len(grp), 6+14*len(iconSizes))
 	}

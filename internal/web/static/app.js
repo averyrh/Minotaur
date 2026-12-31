@@ -18,7 +18,12 @@
 
   const THEME_STORAGE_KEY = 'minotaur.theme';
   const UI_STORAGE_KEY = 'minotaur.ui.v1';
+  const CUBE3D_CONTRAST_STORAGE_KEY = 'minotaur.cube3d.wireContrast';
+  const CUBE3D_EXPLODE_STORAGE_KEY = 'minotaur.cube3d.explodeSpacing';
+  const HYPER4D_EXPLODE_STORAGE_KEY = 'minotaur.hyper4d.explodeSpacing';
+  const HINTS_STORAGE_KEY = 'minotaur.hints.seen.v1';
   const DEFAULT_THEME = 'amber';
+  const VALID_SS_IDLE_MINUTES = [0, 1, 2, 5, 10];
   const UI_DEFAULTS = {
     genOpen: true,
     navOpen: false,
@@ -28,6 +33,9 @@
     autoCollapseGenOnPlay: true,
     autoOpenNavOnSpatial: true,
     compactHud: false,
+    galleryHighContrast: false,
+    screensaverIdleMinutes: 0,
+    screensaverCaption: true,
   };
 
   const THEMES = [
@@ -615,7 +623,7 @@
     [248, 113, 113], // Coral
   ];
 
-  const CUBE3D_MODES = ['cutaway', 'slice', 'exploded', 'xray'];
+  const CUBE3D_MODES = ['nowalls', 'walls', 'exploded'];
   const HYPER4D_MODES = ['morph', 'gallery', 'tesseract'];
   const HYPER4D_INNER_MODES = ['nowalls', 'walls', 'exploded'];
   const HYPER4D_PLANES = ['xyz', 'tyz', 'xtz', 'xyt'];
@@ -632,6 +640,7 @@
       targetZSpread: 1.0,
       viewMode: 'tesseract',
       innerMode: 'nowalls',
+      wireOpacity: 0.75,
       userPickedMode: false,
       plane: 'xyz',
       fromPlane: 'xyz',
@@ -673,7 +682,9 @@
       targetZoom: 1.0,
       zSpread: 1.0,
       targetZSpread: 1.0,
-      viewMode: 'xray',
+      viewMode: 'nowalls',
+      wireOpacity: 0.75,
+      wireContrast: 1.0,
       userPickedMode: false,
       sliceAxis: 'z',
       sliceIndex: 0,
@@ -727,6 +738,7 @@
     animStartMs: 0,
     animStartStep: 0,
     showSolution: false,
+    screensaverActive: false,
     showHeatmap: false,
     showZones: true,
     hoverZoneAlgo: null,
@@ -751,12 +763,23 @@
     echoHintTimerId: null,
     timerAnchorMs: 0,
     theme: DEFAULT_THEME,
+    themeAuto: false,
     themeFilter: 'all',
     settingsOpen: false,
     settingsOpener: null,
     hotkeysOpen: false,
     hotkeysOpener: null,
     ui: { ...UI_DEFAULTS },
+    codexEntries: [],
+    codexUnread: false,
+    selectedMutators: new Set(),
+    cubeExplodeSpacing: 2.15,
+    hyperExplodeSpacing: 2.05,
+    lastMutationCount: 0,
+    fxRafId: null,
+    hintsSeen: new Set(),
+    onboardingHintTimerId: null,
+    undoPreviewCell: null,
     resizeObserver: null,
     stagePulseTimerId: null,
     // Async race-condition guards
@@ -850,6 +873,30 @@
     optEnemies:      document.getElementById('opt-enemies'),
     optRpgRow:       document.getElementById('opt-rpg-row'),
     optRpg:          document.getElementById('opt-rpg'),
+    codexBtn:        document.getElementById('codex-btn'),
+    codexUnreadDot:  document.getElementById('codex-unread-dot'),
+    copyLinkBtn:     document.getElementById('copy-link-btn'),
+    algoPersonalityTag: document.getElementById('algo-personality-tag'),
+    algoCodexBadge:  document.getElementById('algo-codex-badge'),
+    algoRecommendedBtn: document.getElementById('algo-recommended-btn'),
+    chaosRecipeBtns: Array.from(document.querySelectorAll('.chaos-recipe-btn')),
+    zoneHoverTooltip: document.getElementById('zone-hover-tooltip'),
+    mutatorRow:      document.getElementById('mutator-row'),
+    mutatorChips:    Array.from(document.querySelectorAll('.mutator-chip')),
+    openHuntBtn:     document.getElementById('open-hunt-btn'),
+    cube3dExplodeBar: document.getElementById('cube3d-explode-bar'),
+    cube3dExplodeSlider: document.getElementById('cube3d-explode-slider'),
+    cube3dExplodeVal: document.getElementById('cube3d-explode-val'),
+    hyper4dExplodeBar: document.getElementById('hyper4d-explode-bar'),
+    hyper4dExplodeSlider: document.getElementById('hyper4d-explode-slider'),
+    hyper4dExplodeVal: document.getElementById('hyper4d-explode-val'),
+    themeAutoBtn:    document.getElementById('theme-auto-btn'),
+    prefSfxVolume:   document.getElementById('pref-sfx-volume'),
+    prefSfxVolumeVal: document.getElementById('pref-sfx-volume-val'),
+    prefGalleryContrast: document.getElementById('pref-gallery-contrast'),
+    onboardingHint:  document.getElementById('onboarding-hint'),
+    touchSpatialPad: document.getElementById('touch-spatial-pad'),
+    touchSpatialBtns: Array.from(document.querySelectorAll('.touch-spatial-btn')),
     playStyleBtns:   Array.from(document.querySelectorAll('.play-style-btn')),
     puzzleOptions:   document.getElementById('puzzle-options'),
     optWaystones:    document.getElementById('opt-waystones'),
@@ -881,6 +928,11 @@
     compassExitList: document.getElementById('compass-exit-list'),
     cube3dToolbar:   document.getElementById('cube3d-toolbar'),
     cube3dModeBtns:  Array.from(document.querySelectorAll('.cube3d-mode-btn')),
+    cube3dWireBar:   document.getElementById('cube3d-wire-bar'),
+    cube3dWireOpacity: document.getElementById('cube3d-wire-opacity'),
+    cube3dWireVal:   document.getElementById('cube3d-wire-val'),
+    cube3dWireContrast: document.getElementById('cube3d-wire-contrast'),
+    cube3dContrastVal:  document.getElementById('cube3d-contrast-val'),
     cube3dSliceBar:  document.getElementById('cube3d-slice-bar'),
     cube3dAxisGroup: document.getElementById('cube3d-axis-group'),
     cube3dAxisBtns:  Array.from(document.querySelectorAll('.cube3d-axis-btn')),
@@ -906,6 +958,9 @@
     hyper4dWLabel:   document.getElementById('hyper4d-w-label'),
     hyper4dWNext:    document.getElementById('hyper4d-w-next'),
     hyper4dGhostBtn: document.getElementById('hyper4d-ghost-btn'),
+    hyper4dWireBar:  document.getElementById('hyper4d-wire-bar'),
+    hyper4dWireOpacity: document.getElementById('hyper4d-wire-opacity'),
+    hyper4dWireVal:  document.getElementById('hyper4d-wire-val'),
     hyper4dGalleryBar: document.getElementById('hyper4d-gallery-bar'),
     hyper4dRiftsBtn: document.getElementById('hyper4d-rifts-btn'),
     hyper4dTimeBar:  document.getElementById('hyper4d-time-bar'),
@@ -963,6 +1018,7 @@
     algoInfoToggle:  document.getElementById('algo-info-toggle'),
     algoInfoBody:    document.getElementById('algo-info-body'),
     focusBtn:        document.getElementById('focus-btn'),
+    screensaverBtn:  document.getElementById('screensaver-btn'),
     sfxBtn:          document.getElementById('sfx-btn'),
     statsBtn:        document.getElementById('stats-btn'),
     copySeedBtn:     document.getElementById('copy-seed-btn'),
@@ -984,6 +1040,9 @@
     prefSfxEnabled:  document.getElementById('pref-sfx-enabled'),
     prefShowLegend:  document.getElementById('pref-show-legend'),
     prefCompactHud:  document.getElementById('pref-compact-hud'),
+    prefScreensaverIdle: document.getElementById('pref-screensaver-idle'),
+    prefScreensaverCaption: document.getElementById('pref-screensaver-caption'),
+    launchScreensaverFromSettings: document.getElementById('launch-screensaver-from-settings'),
     toastStack:      document.getElementById('toast-stack'),
   };
 
@@ -1070,10 +1129,62 @@
     setCubeViewMode(next, true);
   }
 
+  function setCubeWireOpacity(val) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(Number(val)) ? Number(val) : 0.75));
+    if (window.MinotaurCube3D && typeof window.MinotaurCube3D.setWireOpacity === 'function') {
+      window.MinotaurCube3D.setWireOpacity(state.cube3dView, clamped, renderCubeViews);
+    } else {
+      state.cube3dView.wireOpacity = clamped;
+      renderCubeViews();
+    }
+    if (el.cube3dWireVal) {
+      el.cube3dWireVal.textContent = `${Math.round(clamped * 100)}%`;
+    }
+  }
+
+  function setCubeWireContrast(val, persist = true) {
+    const num = Number(val);
+    const clamped = Math.max(1.0, Math.min(2.0, Number.isFinite(num) ? num : 1.0));
+    if (window.MinotaurCube3D && typeof window.MinotaurCube3D.setWireContrast === 'function') {
+      window.MinotaurCube3D.setWireContrast(state.cube3dView, clamped, renderCubeViews);
+    } else {
+      state.cube3dView.wireContrast = clamped;
+      renderCubeViews();
+    }
+    const pct = Math.round(clamped * 100);
+    if (el.cube3dWireContrast && document.activeElement !== el.cube3dWireContrast) {
+      el.cube3dWireContrast.value = String(pct);
+    }
+    if (el.cube3dContrastVal) {
+      el.cube3dContrastVal.textContent = `${pct}%`;
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(CUBE3D_CONTRAST_STORAGE_KEY, clamped.toFixed(2));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  function loadSavedCubeWireContrast() {
+    try {
+      const raw = localStorage.getItem(CUBE3D_CONTRAST_STORAGE_KEY);
+      if (raw != null) {
+        const parsed = parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed >= 1.0 && parsed <= 2.0) {
+          setCubeWireContrast(parsed, false);
+        }
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
   function scrubCubeSlice(delta) {
     if (!isCube3D()) return;
-    if (state.cube3dView.viewMode !== 'slice' && state.cube3dView.viewMode !== 'exploded') {
-      setCubeViewMode('slice', true);
+    if (state.cube3dView.viewMode !== 'walls' && state.cube3dView.viewMode !== 'exploded') {
+      setCubeViewMode('walls', true);
     }
     state.cube3dView.autoFollowSlice = false;
     const maxIdx = Math.max(0, cubeSliceLimit() - 1);
@@ -1226,6 +1337,20 @@
     updateHyper4DToolbar();
   }
 
+  function setHyperWireOpacity(val) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(Number(val)) ? Number(val) : 0.75));
+    const vs = state.hyper4dView;
+    if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.setWireOpacity === 'function') {
+      window.MinotaurHyper4D.setWireOpacity(vs, clamped, renderHyperViews);
+    } else {
+      vs.wireOpacity = clamped;
+      renderHyperViews();
+    }
+    if (el.hyper4dWireVal) {
+      el.hyper4dWireVal.textContent = `${Math.round(clamped * 100)}%`;
+    }
+  }
+
   function hyperPlaneInfo() {
     if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.getPlaneInfo === 'function') {
       return window.MinotaurHyper4D.getPlaneInfo(state.hyper4dView);
@@ -1360,16 +1485,47 @@
 
   function loadSavedTheme() {
     let saved = DEFAULT_THEME;
+    let isAuto = false;
     try {
       const val = localStorage.getItem(THEME_STORAGE_KEY);
-      if (val && THEME_MAP[val]) saved = val;
+      if (val === 'auto') {
+        isAuto = true;
+      } else if (val && THEME_MAP[val]) {
+        saved = val;
+      }
     } catch {
       // Ignore storage errors (e.g. restricted browsing contexts).
     }
-    applyTheme(saved, false);
+    state.themeAuto = isAuto;
+    if (isAuto) {
+      const prefersLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+      applyTheme(prefersLight ? 'parchment' : 'amber', false);
+    } else {
+      applyTheme(saved, false);
+    }
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const onChange = (ev) => {
+        if (state.themeAuto) {
+          applyTheme(ev.matches ? 'parchment' : 'amber', false);
+        }
+      };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+    }
   }
 
   function applyTheme(themeId, persist = true) {
+    if (themeId === 'auto') {
+      state.themeAuto = true;
+      const prefersLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+      themeId = prefersLight ? 'parchment' : 'amber';
+      if (persist) {
+        try { localStorage.setItem(THEME_STORAGE_KEY, 'auto'); } catch {}
+      }
+      persist = false;
+    } else if (persist) {
+      state.themeAuto = false;
+    }
     const chosen = THEME_MAP[themeId] ? themeId : DEFAULT_THEME;
     state.theme = chosen;
     document.documentElement.dataset.theme = chosen;
@@ -1380,6 +1536,9 @@
       } catch {
         // Ignore storage write errors.
       }
+    }
+    if (el.themeAutoBtn) {
+      el.themeAutoBtn.setAttribute('aria-pressed', String(Boolean(state.themeAuto)));
     }
 
     if (el.themeList) {
@@ -1457,7 +1616,14 @@
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           for (const key of Object.keys(UI_DEFAULTS)) {
-            if (typeof parsed[key] === 'boolean') merged[key] = parsed[key];
+            if (key === 'screensaverIdleMinutes') {
+              const num = Number(parsed[key]);
+              if (Number.isFinite(num) && VALID_SS_IDLE_MINUTES.includes(num)) {
+                merged[key] = num;
+              }
+            } else if (typeof parsed[key] === 'boolean') {
+              merged[key] = parsed[key];
+            }
           }
         }
       }
@@ -1475,8 +1641,13 @@
     }
   }
 
-  function setUiFlag(key, value, persist = true) {
-    state.ui[key] = Boolean(value);
+  function setUiValue(key, value, persist = true) {
+    if (key === 'screensaverIdleMinutes') {
+      const num = Number(value);
+      state.ui[key] = VALID_SS_IDLE_MINUTES.includes(num) ? num : 0;
+    } else {
+      state.ui[key] = Boolean(value);
+    }
     if (persist) saveUiState();
     applyUiState();
     if (state.maze) {
@@ -1487,6 +1658,10 @@
         render();
       });
     }
+  }
+
+  function setUiFlag(key, value, persist = true) {
+    setUiValue(key, Boolean(value), persist);
   }
 
   function applyUiState() {
@@ -1531,11 +1706,27 @@
     document.body.classList.toggle('focus-mode', focus);
     if (el.gameStage) el.gameStage.classList.toggle('focus-mode', focus);
     document.body.classList.toggle('compact-hud', Boolean(ui.compactHud));
+    document.body.classList.toggle('gallery-high-contrast', Boolean(ui.galleryHighContrast));
 
     if (el.prefAutoCollapseGen) el.prefAutoCollapseGen.checked = Boolean(ui.autoCollapseGenOnPlay);
     if (el.prefAutoOpenNav) el.prefAutoOpenNav.checked = Boolean(ui.autoOpenNavOnSpatial);
     if (el.prefShowLegend) el.prefShowLegend.checked = Boolean(ui.legendOpen);
     if (el.prefCompactHud) el.prefCompactHud.checked = Boolean(ui.compactHud);
+    if (el.prefGalleryContrast) el.prefGalleryContrast.checked = Boolean(ui.galleryHighContrast);
+    if (el.prefSfxVolume && window.MinotaurSFX && typeof window.MinotaurSFX.getVolume === 'function') {
+      const volPct = Math.round(window.MinotaurSFX.getVolume() * 100);
+      if (document.activeElement !== el.prefSfxVolume) el.prefSfxVolume.value = String(volPct);
+      if (el.prefSfxVolumeVal) el.prefSfxVolumeVal.textContent = `${volPct}%`;
+    }
+    if (el.prefScreensaverIdle) {
+      const mins = VALID_SS_IDLE_MINUTES.includes(Number(ui.screensaverIdleMinutes))
+        ? Number(ui.screensaverIdleMinutes)
+        : 0;
+      el.prefScreensaverIdle.value = String(mins);
+    }
+    if (el.prefScreensaverCaption) {
+      el.prefScreensaverCaption.checked = ui.screensaverCaption !== false;
+    }
     syncSfxUI();
     updateQuickBars();
   }
@@ -1611,6 +1802,20 @@
     el.hotkeysModal.classList.remove('hidden');
     el.hotkeysModal.setAttribute('aria-hidden', 'false');
     if (el.hotkeysBtn) el.hotkeysBtn.setAttribute('aria-expanded', 'true');
+    if (window.MinotaurModals && typeof window.MinotaurModals.push === 'function') {
+      window.MinotaurModals.push('hotkeys', {
+        el: el.hotkeysModal.querySelector('[role="dialog"]') || el.hotkeysModal,
+        opener: state.hotkeysOpener,
+        onClose: () => {
+          state.hotkeysOpen = false;
+          el.hotkeysModal.classList.add('hidden');
+          el.hotkeysModal.hidden = true;
+          el.hotkeysModal.setAttribute('aria-hidden', 'true');
+          if (el.hotkeysBtn) el.hotkeysBtn.setAttribute('aria-expanded', 'false');
+          state.hotkeysOpener = null;
+        },
+      });
+    }
     if (el.hotkeysCloseBtn) el.hotkeysCloseBtn.focus();
   }
 
@@ -1621,9 +1826,293 @@
     el.hotkeysModal.hidden = true;
     el.hotkeysModal.setAttribute('aria-hidden', 'true');
     if (el.hotkeysBtn) el.hotkeysBtn.setAttribute('aria-expanded', 'false');
+    if (window.MinotaurModals && typeof window.MinotaurModals.pop === 'function') {
+      window.MinotaurModals.pop('hotkeys');
+    }
     const restore = (state.hotkeysOpener && state.hotkeysOpener.isConnected) ? state.hotkeysOpener : el.hotkeysBtn;
     state.hotkeysOpener = null;
     if (restore) restore.focus();
+  }
+
+  // --- Exploded Floor Spread Persistence ---
+  function loadSavedExplodeSpacing() {
+    try {
+      const c3 = parseFloat(localStorage.getItem(CUBE3D_EXPLODE_STORAGE_KEY));
+      if (Number.isFinite(c3) && c3 >= 1.15 && c3 <= 3.60) state.cubeExplodeSpacing = c3;
+      const h4 = parseFloat(localStorage.getItem(HYPER4D_EXPLODE_STORAGE_KEY));
+      if (Number.isFinite(h4) && h4 >= 1.15 && h4 <= 3.60) state.hyperExplodeSpacing = h4;
+    } catch {}
+  }
+
+  function setCubeExplodeSpacing(spacing, persist = true) {
+    const clamped = Math.max(1.15, Math.min(3.60, Number.isFinite(Number(spacing)) ? Number(spacing) : 2.15));
+    state.cubeExplodeSpacing = clamped;
+    if (persist) {
+      try { localStorage.setItem(CUBE3D_EXPLODE_STORAGE_KEY, String(clamped.toFixed(2))); } catch {}
+    }
+    if (el.cube3dExplodeSlider && document.activeElement !== el.cube3dExplodeSlider) {
+      el.cube3dExplodeSlider.value = String(Math.round(clamped * 100));
+    }
+    if (el.cube3dExplodeVal) {
+      el.cube3dExplodeVal.textContent = `${clamped.toFixed(2)}×`;
+    }
+    if (window.MinotaurCube3D && typeof window.MinotaurCube3D.setExplodeSpacing === 'function') {
+      window.MinotaurCube3D.setExplodeSpacing(state.cube3dView, clamped, renderCubeViews);
+    } else if (state.cube3dView && state.cube3dView.viewMode === 'exploded') {
+      state.cube3dView.zSpread = clamped;
+      state.cube3dView.targetZSpread = clamped;
+      renderCubeViews();
+    }
+  }
+
+  function setHyperExplodeSpacing(spacing, persist = true) {
+    const clamped = Math.max(1.15, Math.min(3.60, Number.isFinite(Number(spacing)) ? Number(spacing) : 2.05));
+    state.hyperExplodeSpacing = clamped;
+    if (persist) {
+      try { localStorage.setItem(HYPER4D_EXPLODE_STORAGE_KEY, String(clamped.toFixed(2))); } catch {}
+    }
+    if (el.hyper4dExplodeSlider && document.activeElement !== el.hyper4dExplodeSlider) {
+      el.hyper4dExplodeSlider.value = String(Math.round(clamped * 100));
+    }
+    if (el.hyper4dExplodeVal) {
+      el.hyper4dExplodeVal.textContent = `${clamped.toFixed(2)}×`;
+    }
+    if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.setExplodeSpacing === 'function') {
+      window.MinotaurHyper4D.setExplodeSpacing(state.hyper4dView, clamped, renderHyperViews);
+    } else if (state.hyper4dView && state.hyper4dView.innerMode === 'exploded') {
+      state.hyper4dView.zSpread = clamped;
+      state.hyper4dView.targetZSpread = clamped;
+      renderHyperViews();
+    }
+  }
+
+  // --- Shareable URL Hash (Seed + Topology + Algorithm + Dims) ---
+  function encodeShareHash() {
+    if (!state.maze) return '';
+    const params = new URLSearchParams();
+    params.set('t', state.topology || 'square');
+    params.set('a', (el.algoSelect && el.algoSelect.value) || 'dfs');
+    params.set('s', String(state.maze.seed || 0));
+    if (el.widthInput) params.set('w', el.widthInput.value);
+    if (el.heightInput) params.set('h', el.heightInput.value);
+    const dim = state.dimension || 2;
+    if (dim >= 3 && el.depthInput) params.set('d', el.depthInput.value);
+    if (dim >= 4 && el.sizetInput) params.set('st', el.sizetInput.value);
+    if ((el.algoSelect && el.algoSelect.value) === 'chaos') {
+      params.set('cl', state.chaos.layout || 'voronoi');
+      if (state.chaos.zones > 0) params.set('cz', String(state.chaos.zones));
+      if (!state.chaos.allMode && state.chaos.selectedAlgos.size > 0) {
+        params.set('ca', Array.from(state.chaos.selectedAlgos).join(','));
+      }
+    }
+    return `#${params.toString()}`;
+  }
+
+  function applyUrlHashOnInit() {
+    const raw = (window.location.hash || '').replace(/^#/, '').trim();
+    if (!raw) return false;
+    try {
+      const params = new URLSearchParams(raw);
+      const topoId = params.get('t');
+      const algoId = params.get('a');
+      const seedStr = params.get('s');
+      if (!topoId && !algoId && !seedStr) return false;
+      const topoInfo = topoId ? state.topologies.find((t) => t.id === topoId) : null;
+      if (topoInfo) {
+        state.dimension = topoInfo.dimension || 2;
+        state.topology = topoId;
+        populateTopologies();
+        applyTopologyControls(false);
+        const w = parseInt(params.get('w'), 10);
+        if (Number.isFinite(w) && el.widthInput) {
+          const cw = Math.max(topoInfo.minWidth, Math.min(topoInfo.maxWidth, w));
+          el.widthInput.value = String(cw);
+          if (el.widthVal) el.widthVal.textContent = String(cw);
+        }
+        const h = parseInt(params.get('h'), 10);
+        if (!topoInfo.singleDim && Number.isFinite(h) && el.heightInput) {
+          const ch = Math.max(topoInfo.minHeight, Math.min(topoInfo.maxHeight, h));
+          el.heightInput.value = String(ch);
+          if (el.heightVal) el.heightVal.textContent = String(ch);
+        }
+        const d = parseInt(params.get('d'), 10);
+        if (Number.isFinite(d) && el.depthInput) {
+          const cd = Math.max(parseInt(el.depthInput.min, 10) || 2, Math.min(parseInt(el.depthInput.max, 10) || 11, d));
+          el.depthInput.value = String(cd);
+          if (el.depthVal) el.depthVal.textContent = String(cd);
+        }
+        const st = parseInt(params.get('st'), 10);
+        if (Number.isFinite(st) && el.sizetInput) {
+          const cst = Math.max(parseInt(el.sizetInput.min, 10) || 2, Math.min(parseInt(el.sizetInput.max, 10) || 6, st));
+          el.sizetInput.value = String(cst);
+          if (el.sizetVal) el.sizetVal.textContent = String(cst);
+        }
+      }
+      if (algoId && el.algoSelect && state.algorithms.some((a) => a.id === algoId)) {
+        el.algoSelect.value = algoId;
+        updateAlgoCard();
+      }
+      if (params.get('cl')) state.chaos.layout = params.get('cl') === 'patchwork' ? 'patchwork' : 'voronoi';
+      const cz = parseInt(params.get('cz'), 10);
+      if (Number.isFinite(cz) && cz >= 0) state.chaos.zones = cz;
+      const ca = params.get('ca');
+      if (ca) {
+        state.chaos.allMode = false;
+        state.chaos.selectedAlgos = new Set(ca.split(',').filter(Boolean));
+      }
+      if (seedStr && /^\d+$/.test(seedStr) && el.seedInput) {
+        el.seedInput.value = seedStr;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function copyShareLink() {
+    if (!state.maze) return;
+    const hash = encodeShareHash();
+    const url = `${window.location.origin}${window.location.pathname}${hash}`;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+      }
+      playSfx('click');
+      showToast('Link Copied', 'Shareable maze link copied to clipboard.', 'success');
+    } catch {
+      showToast('Share Link', url, 'info');
+    }
+  }
+
+  function remixSeed() {
+    const base = state.maze && Number.isFinite(Number(state.maze.seed)) ? Number(state.maze.seed) : Date.now();
+    if (el.seedInput) el.seedInput.value = String((base + Math.floor(Math.random() * 997) + 1) >>> 0);
+    generateMaze();
+  }
+
+  // --- First-time Onboarding Micro-Tooltips ---
+  function loadHintsSeen() {
+    try {
+      const raw = localStorage.getItem(HINTS_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) state.hintsSeen = new Set(arr.map(String));
+      }
+    } catch {}
+  }
+
+  function showOnboardingHint(hintKey, text, durationMs = 5200) {
+    if (!el.onboardingHint || !hintKey || state.hintsSeen.has(hintKey)) return;
+    if (window.MinotaurScreensaver && window.MinotaurScreensaver.isActive && window.MinotaurScreensaver.isActive()) return;
+    state.hintsSeen.add(hintKey);
+    try {
+      localStorage.setItem(HINTS_STORAGE_KEY, JSON.stringify(Array.from(state.hintsSeen)));
+    } catch {}
+    if (state.onboardingHintTimerId != null) {
+      clearTimeout(state.onboardingHintTimerId);
+      state.onboardingHintTimerId = null;
+    }
+    el.onboardingHint.textContent = text;
+    el.onboardingHint.classList.remove('hidden');
+    state.onboardingHintTimerId = setTimeout(() => {
+      state.onboardingHintTimerId = null;
+      if (el.onboardingHint) el.onboardingHint.classList.add('hidden');
+    }, durationMs);
+  }
+
+  // --- Algorithm Codex Integration ---
+  function updateCodexUnreadDot() {
+    if (!el.codexUnreadDot) return;
+    el.codexUnreadDot.classList.toggle('hidden', !state.codexUnread);
+  }
+
+  function openCodex(algoId) {
+    if (!window.MinotaurCodex || typeof window.MinotaurCodex.open !== 'function') return;
+    state.codexUnread = false;
+    updateCodexUnreadDot();
+    window.MinotaurCodex.open(algoId);
+    if (el.codexBtn) el.codexBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function initCodexUI() {
+    if (!window.MinotaurCodex || typeof window.MinotaurCodex.init !== 'function') return;
+    window.MinotaurCodex.init({
+      getEntries: () => state.codexEntries,
+      playSfx: (kind) => playSfx(kind),
+      launchAlgorithm: (algoId, topoId) => {
+        if (topoId) {
+          const topoInfo = state.topologies.find((t) => t.id === topoId);
+          if (topoInfo) {
+            state.dimension = topoInfo.dimension || 2;
+            state.topology = topoId;
+            populateTopologies();
+            applyTopologyControls(true);
+          }
+        }
+        if (algoId && el.algoSelect) {
+          el.algoSelect.value = algoId;
+          updateAlgoCard();
+        }
+        generateMaze();
+      },
+    });
+  }
+
+  // --- FX Particle Loop ---
+  function scheduleFxLoop() {
+    if (state.fxRafId != null) return;
+    if (!window.MinotaurFX || typeof window.MinotaurFX.hasActive !== 'function' || !window.MinotaurFX.hasActive()) return;
+    const tick = () => {
+      state.fxRafId = null;
+      if (isHyper4D()) renderHyperViews();
+      else if (isCube3D()) renderCubeViews();
+      else render();
+      if (window.MinotaurFX && window.MinotaurFX.hasActive()) {
+        state.fxRafId = requestAnimationFrame(tick);
+      }
+    };
+    state.fxRafId = requestAnimationFrame(tick);
+  }
+
+  function triggerFxBurst(kind, x, y, opts) {
+    if (!window.MinotaurFX || typeof window.MinotaurFX.burst !== 'function') return;
+    window.MinotaurFX.burst(kind, x, y, opts);
+    scheduleFxLoop();
+  }
+
+  function triggerFxShake(intensity, durationMs) {
+    if (!window.MinotaurFX || typeof window.MinotaurFX.shake !== 'function') return;
+    window.MinotaurFX.shake(intensity, durationMs);
+    scheduleFxLoop();
+  }
+
+  function playerCanvasCenter() {
+    if (!el.canvas) return { x: 0, y: 0 };
+    if (!state.maze || !state.player || !state.player.active) {
+      return { x: el.canvas.width / 2, y: el.canvas.height / 2 };
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const cw = el.canvas.width / dpr;
+    const ch = el.canvas.height / dpr;
+    if (state.maze.poly && state.polyTransform) {
+      const pm = state.maze.poly;
+      const c = pm.cells && pm.cells[state.player.posCell] ? pm.cells[state.player.posCell].center : null;
+      if (c) {
+        return {
+          x: state.polyTransform.offX + c.x * state.polyTransform.scale,
+          y: state.polyTransform.offY + c.y * state.polyTransform.scale,
+        };
+      }
+    }
+    if (state.maze.width && state.maze.height && state.player.pos) {
+      const playW = state.player.playWidth || state.maze.width;
+      const playH = state.player.playHeight || state.maze.height;
+      return {
+        x: ((state.player.pos.x + 0.5) / playW) * cw,
+        y: ((state.player.pos.y + 0.5) / playH) * ch,
+      };
+    }
+    return { x: cw / 2, y: ch / 2 };
   }
 
   async function copyCurrentSeed() {
@@ -1837,6 +2326,20 @@
     el.settingsModal.classList.remove('hidden');
     el.settingsModal.setAttribute('aria-hidden', 'false');
     el.settingsBtn.setAttribute('aria-expanded', 'true');
+    if (window.MinotaurModals && typeof window.MinotaurModals.push === 'function') {
+      window.MinotaurModals.push('settings', {
+        el: el.settingsModal.querySelector('[role="dialog"]') || el.settingsModal,
+        opener: state.settingsOpener,
+        onClose: () => {
+          state.settingsOpen = false;
+          el.settingsModal.classList.add('hidden');
+          el.settingsModal.hidden = true;
+          el.settingsModal.setAttribute('aria-hidden', 'true');
+          el.settingsBtn.setAttribute('aria-expanded', 'false');
+          state.settingsOpener = null;
+        },
+      });
+    }
     const activeCard = el.themeList.querySelector('.theme-card.active') || el.settingsCloseBtn;
     if (activeCard) activeCard.focus();
   }
@@ -1847,6 +2350,9 @@
     el.settingsModal.hidden = true;
     el.settingsModal.setAttribute('aria-hidden', 'true');
     el.settingsBtn.setAttribute('aria-expanded', 'false');
+    if (window.MinotaurModals && typeof window.MinotaurModals.pop === 'function') {
+      window.MinotaurModals.pop('settings');
+    }
     const restore = (state.settingsOpener && state.settingsOpener.isConnected) ? state.settingsOpener : el.settingsBtn;
     state.settingsOpener = null;
     if (restore) restore.focus();
@@ -1934,12 +2440,627 @@
     });
   }
 
+  function cloneViewState(vs) {
+    if (!vs || typeof vs !== 'object') return null;
+    const copy = {};
+    for (const key of Object.keys(vs)) {
+      if (key === 'hitTargets3D' || key === 'hitTargets4D') continue;
+      const val = vs[key];
+      if (val === null || val === undefined || typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        copy[key] = val;
+      }
+    }
+    return copy;
+  }
+
+  function applyClonedViewState(target, snap) {
+    if (!target || !snap) return;
+    for (const key of Object.keys(snap)) {
+      target[key] = snap[key];
+    }
+    if ('hoverTargetCell' in target) target.hoverTargetCell = -1;
+    if ('hitTargets3D' in target) target.hitTargets3D = [];
+    if ('hitTargets4D' in target) target.hitTargets4D = [];
+  }
+
+  function resetMazeDerivedState(maze) {
+    state.walls = null;
+    state.weave = null;
+    state.edgeOpen = null;
+    state.walls3d = null;
+    state.cubeEdges = maze && maze.cube3d ? (maze.cube3d.edges || []) : null;
+    state.cubePanelSig = '';
+    state.cubeOpenExits = [];
+    state.walls4d = null;
+    state.hyperEdges = maze && maze.hyper4d ? (maze.hyper4d.edges || []) : null;
+    state.hyperPanelSig = '';
+    state.hyperOpenExits = [];
+    state.cellStates = null;
+    state.stepIndex = 0;
+    state.activeCell = null;
+    state.highlightCells = [];
+    state.lastStepKind = null;
+    state.polyAdj = maze && maze.poly ? buildPolyAdjacency(maze.poly) : null;
+    state.polyOpenExits = [];
+    state.hoverTargetCell = -1;
+    state.hoverZoneAlgo = null;
+    state.pinnedZoneAlgo = null;
+    state.zoneVisuals = maze ? buildZoneVisuals(maze) : null;
+    state.compassSig = '';
+    state.bump = null;
+  }
+
+  function initScreensaver() {
+    if (!window.MinotaurScreensaver || typeof window.MinotaurScreensaver.init !== 'function') return;
+
+    window.MinotaurScreensaver.init({
+      getTopologies: () => state.topologies,
+      getAlgorithms: () => state.algorithms,
+      getState: () => state,
+
+      isBusyForIdle: () => {
+        if (document.hidden) return true;
+        if (state.player && state.player.active) return true;
+        if (state.settingsOpen || state.hotkeysOpen) return true;
+        if (window.MinotaurCodex && typeof window.MinotaurCodex.isOpen === 'function' && window.MinotaurCodex.isOpen()) return true;
+        if (window.MinotaurStatsUI && typeof window.MinotaurStatsUI.isOpen === 'function' && window.MinotaurStatsUI.isOpen()) return true;
+        if (window.MinotaurGameUI && window.MinotaurGameUI.isJournalOpen && window.MinotaurGameUI.isJournalOpen()) return true;
+        if (window.MinotaurGameUI && window.MinotaurGameUI.isCompletionOpen && window.MinotaurGameUI.isCompletionOpen()) return true;
+        return false;
+      },
+
+      playCurrentScene: async (scene, seed) => {
+        if (!scene) return;
+        const topoInfo = state.topologies.find((t) => t.id === scene.topology);
+        if (topoInfo) {
+          state.dimension = topoInfo.dimension || 2;
+          state.topology = topoInfo.id;
+          populateTopologies();
+          applyTopologyControls(false);
+          if (scene.width && el.widthInput) {
+            el.widthInput.value = String(Math.max(topoInfo.minWidth, Math.min(topoInfo.maxWidth, scene.width)));
+            if (el.widthVal) el.widthVal.textContent = el.widthInput.value;
+          }
+          if (!topoInfo.singleDim && scene.height && el.heightInput) {
+            el.heightInput.value = String(Math.max(topoInfo.minHeight, Math.min(topoInfo.maxHeight, scene.height)));
+            if (el.heightVal) el.heightVal.textContent = el.heightInput.value;
+          }
+          if (scene.depth && el.depthInput) {
+            el.depthInput.value = String(scene.depth);
+            if (el.depthVal) el.depthVal.textContent = el.depthInput.value;
+          }
+          if (scene.sizeT && el.sizetInput) {
+            el.sizetInput.value = String(scene.sizeT);
+            if (el.sizetVal) el.sizetVal.textContent = el.sizetInput.value;
+          }
+          saveCurrentTopologyDims();
+        }
+        if (scene.algorithm && el.algoSelect) {
+          el.algoSelect.value = scene.algorithm;
+          updateAlgoCard();
+        }
+        if (scene.chaos) {
+          state.chaos.layout = scene.chaos.layout || 'voronoi';
+          state.chaos.zones = scene.chaos.zones || 0;
+          state.chaos.allMode = !Array.isArray(scene.chaos.algorithms) || scene.chaos.algorithms.length === 0;
+          state.chaos.selectedAlgos = new Set(Array.isArray(scene.chaos.algorithms) ? scene.chaos.algorithms : []);
+        }
+        if (seed != null && el.seedInput) {
+          el.seedInput.value = String(seed);
+        }
+        const ok = await generateMaze();
+        if (ok) {
+          setUiFlag('focusMode', false);
+          await spawnPlayer();
+        }
+      },
+
+      captureSnapshot: () => ({
+        openerEl: document.activeElement instanceof HTMLElement ? document.activeElement : el.screensaverBtn,
+        dimension: state.dimension,
+        topology: state.topology,
+        algorithm: el.algoSelect ? el.algoSelect.value : '',
+        width: el.widthInput ? parseInt(el.widthInput.value, 10) : 0,
+        height: el.heightInput ? parseInt(el.heightInput.value, 10) : 0,
+        depth: el.depthInput ? parseInt(el.depthInput.value, 10) : 0,
+        sizeT: el.sizetInput ? parseInt(el.sizetInput.value, 10) : 0,
+        cubeLock: state.cubeLock,
+        seed: el.seedInput ? el.seedInput.value : '',
+        mode: state.mode,
+        durationSec: state.durationSec,
+        chaos: {
+          layout: state.chaos.layout,
+          zones: state.chaos.zones,
+          allMode: state.chaos.allMode,
+          selectedAlgos: Array.from(state.chaos.selectedAlgos),
+        },
+        showSolution: state.showSolution,
+        showHeatmap: state.showHeatmap,
+        showZones: state.showZones,
+        ui: { ...state.ui },
+        cube3dView: cloneViewState(state.cube3dView),
+        hyper4dView: cloneViewState(state.hyper4dView),
+        sessionId: state.sessionId,
+        maze: state.maze,
+        player: state.player ? { ...state.player } : null,
+        stepIndex: state.stepIndex,
+        isPlaying: state.isPlaying,
+        activeDailyDate: state.activeDailyDate,
+        activeStudy: state.activeStudy,
+      }),
+
+      restoreSnapshot: (snap) => {
+        if (!snap) return;
+        stopAnimation();
+        state.genSeq++;
+        if (state.genAbortController) {
+          state.genAbortController.abort();
+          state.genAbortController = null;
+        }
+
+        state.dimension = snap.dimension || 2;
+        state.topology = snap.topology || 'square';
+        state.cubeLock = Boolean(snap.cubeLock);
+        state.mode = snap.mode || 'timed';
+        state.durationSec = Number.isFinite(snap.durationSec) ? snap.durationSec : 3.0;
+        if (snap.chaos) {
+          state.chaos.layout = snap.chaos.layout || 'voronoi';
+          state.chaos.zones = snap.chaos.zones || 0;
+          state.chaos.allMode = Boolean(snap.chaos.allMode);
+          state.chaos.selectedAlgos = new Set(Array.isArray(snap.chaos.selectedAlgos) ? snap.chaos.selectedAlgos : []);
+        }
+        state.showSolution = Boolean(snap.showSolution);
+        state.showHeatmap = Boolean(snap.showHeatmap);
+        state.showZones = snap.showZones !== false;
+        if (el.overlaySolution) el.overlaySolution.checked = state.showSolution;
+        if (el.overlayHeatmap) el.overlayHeatmap.checked = state.showHeatmap;
+        if (el.overlayZones) el.overlayZones.checked = state.showZones;
+
+        if (snap.ui) {
+          state.ui = { ...UI_DEFAULTS, ...snap.ui };
+        }
+        state.activeDailyDate = snap.activeDailyDate || null;
+        state.activeStudy = snap.activeStudy || null;
+
+        populateTopologies();
+        populateAlgorithms();
+        applyTopologyControls(false);
+        if (snap.algorithm && el.algoSelect) el.algoSelect.value = snap.algorithm;
+        if (el.widthInput && snap.width > 0) {
+          el.widthInput.value = String(snap.width);
+          if (el.widthVal) el.widthVal.textContent = String(snap.width);
+        }
+        if (el.heightInput && snap.height > 0) {
+          el.heightInput.value = String(snap.height);
+          if (el.heightVal) el.heightVal.textContent = String(snap.height);
+        }
+        if (el.depthInput && snap.depth > 0) {
+          el.depthInput.value = String(snap.depth);
+          if (el.depthVal) el.depthVal.textContent = String(snap.depth);
+        }
+        if (el.sizetInput && snap.sizeT > 0) {
+          el.sizetInput.value = String(snap.sizeT);
+          if (el.sizetVal) el.sizetVal.textContent = String(snap.sizeT);
+        }
+        if (el.seedInput) el.seedInput.value = snap.seed != null ? String(snap.seed) : '';
+        syncChaosControls();
+
+        state.sessionId = snap.sessionId || null;
+        state.maze = snap.maze || null;
+        if (snap.player) state.player = { ...snap.player };
+        resetMazeDerivedState(state.maze);
+        applyClonedViewState(state.cube3dView, snap.cube3dView);
+        applyClonedViewState(state.hyper4dView, snap.hyper4dView);
+
+        if (state.maze) {
+          if (el.scrubber) el.scrubber.max = String(state.maze.steps ? state.maze.steps.length : 0);
+          if (el.spawnBtn) el.spawnBtn.disabled = false;
+          if (el.quickPlayBtn) el.quickPlayBtn.disabled = false;
+          if (el.despawnBtn) el.despawnBtn.disabled = !(state.player && state.player.active);
+          applyStepsUpTo(Number.isFinite(snap.stepIndex) ? snap.stepIndex : 0);
+        }
+
+        applyUiState();
+        updateZoneLegend();
+        resizeCanvas();
+        updateUI();
+        render();
+
+        const restoreEl = snap.openerEl && snap.openerEl.isConnected ? snap.openerEl : el.screensaverBtn;
+        if (restoreEl && typeof restoreEl.focus === 'function') {
+          try { restoreEl.focus(); } catch {}
+        }
+      },
+
+      closeAllOverlays: () => {
+        stopAnimation();
+        if (state.hotkeysOpen) closeHotkeys();
+        if (state.settingsOpen) closeSettings();
+        if (window.MinotaurStatsUI && typeof window.MinotaurStatsUI.isOpen === 'function' && window.MinotaurStatsUI.isOpen()) {
+          window.MinotaurStatsUI.close();
+        }
+        if (window.MinotaurGameUI && window.MinotaurGameUI.isJournalOpen && window.MinotaurGameUI.isJournalOpen()) {
+          window.MinotaurGameUI.closeJournal();
+        }
+        if (window.MinotaurGameUI && typeof window.MinotaurGameUI.hideCompletionCard === 'function') {
+          window.MinotaurGameUI.hideCompletionCard();
+        }
+        if (state.ui.legendOpen) {
+          state.ui.legendOpen = false;
+          applyUiState();
+        }
+        if (state.player && state.player.active) {
+          const sid = state.sessionId;
+          clearTransientTimers();
+          stopHudTimer();
+          state.moveQueue = [];
+          state.player.active = false;
+          state.player.solved = false;
+          state.player.defeated = false;
+          if (sid) {
+            fetch(`/api/sessions/${sid}/player`, { method: 'DELETE' }).catch(() => {});
+          }
+        }
+      },
+
+      loadScene: async (sceneSpec, abortSignal) => {
+        if (!sceneSpec || (abortSignal && abortSignal.aborted)) {
+          return { ok: false, totalSteps: 0, maze: null };
+        }
+        stopAnimation();
+        const myGenSeq = ++state.genSeq;
+        if (state.genAbortController) {
+          state.genAbortController.abort();
+          state.genAbortController = null;
+        }
+
+        const reqBody = {
+          topology: sceneSpec.topology,
+          algorithm: sceneSpec.algorithm,
+          width: sceneSpec.width,
+          height: sceneSpec.height,
+          seed: sceneSpec.seed || 0,
+        };
+        if (sceneSpec.depth != null) reqBody.depth = sceneSpec.depth;
+        if (sceneSpec.sizeT != null) reqBody.sizeT = sceneSpec.sizeT;
+        if (sceneSpec.chaos) reqBody.chaos = sceneSpec.chaos;
+
+        try {
+          const resp = await fetch('/api/mazes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(reqBody),
+            signal: abortSignal,
+          });
+          if ((abortSignal && abortSignal.aborted) || myGenSeq !== state.genSeq) {
+            return { ok: false, totalSteps: 0, maze: null };
+          }
+          const data = await resp.json();
+          if ((abortSignal && abortSignal.aborted) || myGenSeq !== state.genSeq) {
+            return { ok: false, totalSteps: 0, maze: null };
+          }
+          if (!resp.ok || !data || !data.maze) {
+            return { ok: false, totalSteps: 0, maze: null };
+          }
+
+          state.sessionId = data.sessionId;
+          state.maze = data.maze;
+          state.player = data.player;
+          resetMazeDerivedState(data.maze);
+
+          const ov = sceneSpec.overlays || sceneSpec.overlay || {};
+          state.showSolution = Boolean(ov.showSolution);
+          state.showHeatmap = Boolean(ov.showHeatmap);
+          state.showZones = Boolean(ov.showZones);
+
+          if (data.maze.cube3d) {
+            const cv = state.cube3dView;
+            const iv = sceneSpec.view || sceneSpec.initialView || {};
+            const mode = CUBE3D_MODES.includes(iv.viewMode) ? iv.viewMode : 'nowalls';
+            cv.viewMode = mode;
+            const spread = mode === 'exploded' ? 2.15 : 1.0;
+            cv.zSpread = spread;
+            cv.targetZSpread = spread;
+            cv.sliceAxis = iv.sliceAxis || 'z';
+            cv.sliceIndex = Number.isFinite(iv.sliceIndex) ? iv.sliceIndex : Math.floor((data.maze.cube3d.depth || 1) / 2);
+            cv.wireOpacity = Number.isFinite(iv.wireOpacity) ? iv.wireOpacity : 0.82;
+            cv.wireContrast = Number.isFinite(iv.wireContrast) ? iv.wireContrast : 1.25;
+            cv.hoverTargetCell = -1;
+            cv.hitTargets3D = [];
+            clampCubeSliceIndex();
+          }
+
+          if (data.maze.hyper4d) {
+            const hv = state.hyper4dView;
+            const h4 = data.maze.hyper4d;
+            const iv = sceneSpec.view || sceneSpec.initialView || {};
+            hv.viewMode = HYPER4D_MODES.includes(iv.viewMode) ? iv.viewMode : 'tesseract';
+            hv.innerMode = HYPER4D_INNER_MODES.includes(iv.innerMode) ? iv.innerMode : 'nowalls';
+            let plane = iv.plane || 'xyz';
+            if (h4.basePoly && plane !== 'xyz' && plane !== 'xyt') {
+              plane = 'xyz';
+            }
+            hv.plane = plane;
+            hv.fromPlane = plane;
+            hv.planeSwapProgress = 1.0;
+            hv.swapAnchor = null;
+            hv.ghostTemporal = Boolean(iv.ghostTemporal);
+            hv.showAllRifts = Boolean(iv.showAllRifts);
+            hv.morphSweeping = Boolean(iv.morphSweeping);
+            hv.wireOpacity = Number.isFinite(iv.wireOpacity) ? iv.wireOpacity : 0.80;
+            hv.peekH = null;
+            hv.peekT = null;
+            hv.hoverTargetCell = -1;
+            hv.hitTargets4D = [];
+            const spread = ((hv.viewMode === 'morph' || hv.viewMode === 'gallery') && hv.innerMode === 'exploded') ? 2.05 : 1.0;
+            hv.zSpread = spread;
+            hv.targetZSpread = spread;
+            const maxH = Math.max(0, (h4.sizeT || 1) - 1);
+            hv.morphH = 0;
+            hv.targetMorphH = 0;
+            hv.sliceH = 0;
+            hv.prevH = 0;
+            hv.activeT = Math.min(maxH, Math.max(0, hv.activeT || 0));
+          }
+
+          resizeCanvas();
+          applyStepsUpTo(0);
+          return {
+            ok: true,
+            totalSteps: Array.isArray(data.maze.steps) ? data.maze.steps.length : 0,
+            maze: data.maze,
+          };
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            return { ok: false, totalSteps: 0, maze: null };
+          }
+          return { ok: false, totalSteps: 0, maze: null };
+        }
+      },
+
+      applyStepIndex: (idx) => {
+        applyStepsUpTo(idx);
+      },
+
+      setOverlays: (ov) => {
+        if (!ov) return;
+        if (typeof ov.showSolution === 'boolean') state.showSolution = ov.showSolution;
+        if (typeof ov.showHeatmap === 'boolean') state.showHeatmap = ov.showHeatmap;
+        if (typeof ov.showZones === 'boolean') state.showZones = ov.showZones;
+      },
+
+      applyViewShift: (shiftSpec) => {
+        if (!shiftSpec || !state.maze) return;
+        if (isCube3D()) {
+          const cv = state.cube3dView;
+          if (shiftSpec.viewMode && CUBE3D_MODES.includes(shiftSpec.viewMode)) {
+            if (window.MinotaurCube3D && typeof window.MinotaurCube3D.setViewMode === 'function') {
+              window.MinotaurCube3D.setViewMode(cv, shiftSpec.viewMode, render, false);
+            } else {
+              cv.viewMode = shiftSpec.viewMode;
+              cv.targetZSpread = shiftSpec.viewMode === 'exploded' ? 2.15 : 1.0;
+            }
+          }
+          if (shiftSpec.sliceAxis && (shiftSpec.sliceAxis === 'x' || shiftSpec.sliceAxis === 'y' || shiftSpec.sliceAxis === 'z')) {
+            cv.sliceAxis = isPoly3D() ? 'z' : shiftSpec.sliceAxis;
+          }
+          if (Number.isFinite(shiftSpec.sliceIndex)) {
+            cv.sliceIndex = shiftSpec.sliceIndex;
+            clampCubeSliceIndex();
+          }
+          return;
+        }
+        if (isHyper4D()) {
+          const hv = state.hyper4dView;
+          if (shiftSpec.viewMode && HYPER4D_MODES.includes(shiftSpec.viewMode)) {
+            if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.setViewMode === 'function') {
+              window.MinotaurHyper4D.setViewMode(hv, shiftSpec.viewMode, render, false);
+            } else {
+              hv.viewMode = shiftSpec.viewMode;
+              hv.targetZSpread = ((hv.viewMode === 'morph' || hv.viewMode === 'gallery') && hv.innerMode === 'exploded') ? 2.05 : 1.0;
+            }
+          }
+          if (shiftSpec.innerMode && HYPER4D_INNER_MODES.includes(shiftSpec.innerMode)) {
+            if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.setInnerMode === 'function') {
+              window.MinotaurHyper4D.setInnerMode(hv, shiftSpec.innerMode, render);
+            } else {
+              hv.innerMode = shiftSpec.innerMode;
+              hv.targetZSpread = ((hv.viewMode === 'morph' || hv.viewMode === 'gallery') && hv.innerMode === 'exploded') ? 2.05 : 1.0;
+            }
+          }
+          if (typeof shiftSpec.plane === 'string') {
+            let nextPlane = shiftSpec.plane;
+            if (isPoly4D() && nextPlane !== 'xyz' && nextPlane !== 'xyt') {
+              nextPlane = 'xyz';
+            }
+            if (['xyz', 'tyz', 'xtz', 'xyt'].includes(nextPlane) && nextPlane !== hv.plane) {
+              hv.fromPlane = hv.plane;
+              hv.plane = nextPlane;
+              hv.planeSwapProgress = 1.0;
+            }
+          }
+          if (typeof shiftSpec.ghostTemporal === 'boolean') hv.ghostTemporal = shiftSpec.ghostTemporal;
+          if (typeof shiftSpec.showAllRifts === 'boolean') hv.showAllRifts = shiftSpec.showAllRifts;
+          if (typeof shiftSpec.morphSweeping === 'boolean') hv.morphSweeping = shiftSpec.morphSweeping;
+        }
+      },
+
+      render: () => render(),
+      resizeCanvas: () => resizeCanvas(),
+
+      onActiveChange: (active) => {
+        const isOn = Boolean(active);
+        state.screensaverActive = isOn;
+        document.documentElement.classList.toggle('screensaver-mode', isOn);
+        document.body.classList.toggle('screensaver-mode', isOn);
+        if (el.gameStage) el.gameStage.classList.toggle('screensaver-mode', isOn);
+        if (el.screensaverBtn) {
+          el.screensaverBtn.classList.toggle('is-active', isOn);
+          el.screensaverBtn.classList.toggle('active', isOn);
+          el.screensaverBtn.setAttribute('aria-pressed', String(isOn));
+        }
+        if (state.maze) {
+          resizeCanvas();
+          render();
+        }
+        if (!isOn && el.screensaverBtn && typeof el.screensaverBtn.focus === 'function') {
+          const activeTag = document.activeElement && document.activeElement.tagName;
+          if (!activeTag || activeTag === 'BODY') {
+            try { el.screensaverBtn.focus(); } catch {}
+          }
+        }
+      },
+
+      playSfx: (kind) => playSfx(kind),
+    });
+
+    if (typeof window.MinotaurScreensaver.setIdleTimeoutMinutes === 'function') {
+      const mins = VALID_SS_IDLE_MINUTES.includes(Number(state.ui.screensaverIdleMinutes))
+        ? Number(state.ui.screensaverIdleMinutes)
+        : 0;
+      window.MinotaurScreensaver.setIdleTimeoutMinutes(mins);
+    }
+    if (typeof window.MinotaurScreensaver.setCaptionEnabled === 'function') {
+      window.MinotaurScreensaver.setCaptionEnabled(state.ui.screensaverCaption !== false);
+    }
+  }
+
   // --- Initialization ---
 
-  function initDesktopWindowControls() {
-    const wv = window.chrome && window.chrome.webview;
-    if (!window.__MINOTAUR_DESKTOP__ || !window.__MINOTAUR_DESKTOP__.frameless || !wv) return;
+  function isDesktopFrameless() {
+    return Boolean(
+      window.__MINOTAUR_DESKTOP__ &&
+      window.__MINOTAUR_DESKTOP__.frameless &&
+      window.chrome &&
+      window.chrome.webview
+    );
+  }
 
+  function canUseBrowserFullscreen() {
+    const docEl = document.documentElement;
+    if (!docEl) return false;
+    const enabled = Boolean(
+      document.fullscreenEnabled !== false &&
+      (document.fullscreenEnabled || document.webkitFullscreenEnabled)
+    );
+    const hasReq = typeof docEl.requestFullscreen === 'function' || typeof docEl.webkitRequestFullscreen === 'function';
+    return enabled && hasReq;
+  }
+
+  function isFullscreenActive() {
+    if (isDesktopFrameless()) {
+      return Boolean(window.__MINOTAUR_DESKTOP__ && window.__MINOTAUR_DESKTOP__.fullscreen);
+    }
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function applyFullscreenUI(isFs) {
+    const active = Boolean(isFs);
+    document.documentElement.classList.toggle('is-fullscreen', active);
+    if (window.__MINOTAUR_DESKTOP__) {
+      window.__MINOTAUR_DESKTOP__.fullscreen = active;
+    }
+    const fsBtn = document.getElementById('win-fullscreen-btn');
+    if (fsBtn) {
+      fsBtn.title = active
+        ? 'Exit Exclusive Full Screen (F11 / Alt+Enter / Esc)'
+        : 'Exclusive Full Screen (F11 / Alt+Enter)';
+      fsBtn.setAttribute('aria-label', active ? 'Exit exclusive full screen' : 'Enter exclusive full screen');
+      fsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    requestAnimationFrame(() => {
+      resizeCanvas();
+      render();
+    });
+  }
+
+  function toggleExclusiveFullscreen(desired) {
+    const current = isFullscreenActive();
+    const target = typeof desired === 'boolean' ? desired : !current;
+
+    if (isDesktopFrameless()) {
+      const wv = window.chrome.webview;
+      if (typeof desired === 'boolean') {
+        wv.postMessage(target ? 'window:enter-fullscreen' : 'window:exit-fullscreen');
+      } else {
+        wv.postMessage('window:toggle-fullscreen');
+      }
+      return true;
+    }
+
+    if (!canUseBrowserFullscreen()) return false;
+    if (target === current) {
+      applyFullscreenUI(current);
+      return true;
+    }
+
+    if (target) {
+      const docEl = document.documentElement;
+      if (typeof docEl.requestFullscreen === 'function') {
+        try {
+          const result = docEl.requestFullscreen({ navigationUI: 'hide' });
+          if (result && typeof result.catch === 'function') {
+            result.catch(() => {
+              try {
+                const retry = docEl.requestFullscreen();
+                if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+              } catch {}
+            });
+          }
+        } catch {
+          try {
+            const retry = docEl.requestFullscreen();
+            if (retry && typeof retry.catch === 'function') retry.catch(() => {});
+          } catch {}
+        }
+        return true;
+      }
+      if (typeof docEl.webkitRequestFullscreen === 'function') {
+        try {
+          docEl.webkitRequestFullscreen();
+        } catch {}
+        return true;
+      }
+      return false;
+    }
+
+    if (typeof document.exitFullscreen === 'function') {
+      try {
+        const result = document.exitFullscreen();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch {}
+      return true;
+    }
+    if (typeof document.webkitExitFullscreen === 'function') {
+      try {
+        document.webkitExitFullscreen();
+      } catch {}
+      return true;
+    }
+    return false;
+  }
+
+  function initDesktopWindowControls() {
+    const fsBtn = document.getElementById('win-fullscreen-btn');
+    if (fsBtn) {
+      fsBtn.addEventListener('click', () => {
+        toggleExclusiveFullscreen();
+        playSfx('click');
+      });
+    }
+
+    if (!isDesktopFrameless()) {
+      if (canUseBrowserFullscreen()) {
+        document.documentElement.classList.add('has-fullscreen-api');
+        const onFsChange = () => applyFullscreenUI(isFullscreenActive());
+        document.addEventListener('fullscreenchange', onFsChange);
+        document.addEventListener('webkitfullscreenchange', onFsChange);
+        applyFullscreenUI(isFullscreenActive());
+      }
+      return;
+    }
+
+    const wv = window.chrome.webview;
     document.documentElement.classList.add('is-desktop');
 
     const minBtn = document.getElementById('win-min-btn');
@@ -1959,6 +3080,7 @@
     const attachDragZone = (zone) => {
       if (!zone) return;
       zone.addEventListener('mousedown', (e) => {
+        if (window.__MINOTAUR_DESKTOP__ && window.__MINOTAUR_DESKTOP__.fullscreen) return;
         if (e.button !== 0 || isInteractive(e.target)) return;
         const startX = e.screenX;
         const startY = e.screenY;
@@ -1985,6 +3107,7 @@
       });
 
       zone.addEventListener('dblclick', (e) => {
+        if (window.__MINOTAUR_DESKTOP__ && window.__MINOTAUR_DESKTOP__.fullscreen) return;
         if (isInteractive(e.target)) return;
         e.preventDefault();
         wv.postMessage('window:toggle-maximize');
@@ -2019,6 +3142,8 @@
           maxBtn.title = label;
           maxBtn.setAttribute('aria-label', `${label} window`);
         }
+      } else if (data === 'fullscreen:true' || data === 'fullscreen:false') {
+        applyFullscreenUI(data === 'fullscreen:true');
       }
     });
 
@@ -2029,6 +3154,9 @@
     initDesktopWindowControls();
     loadSavedTheme();
     loadUiState();
+    loadSavedCubeWireContrast();
+    loadSavedExplodeSpacing();
+    loadHintsSeen();
     if (window.MinotaurSFX && typeof window.MinotaurSFX.init === 'function') {
       window.MinotaurSFX.init();
     }
@@ -2047,6 +3175,8 @@
     bindEvents();
     initGameUI();
     initStatsUI();
+    initCodexUI();
+    initScreensaver();
     if (typeof ResizeObserver === 'function' && el.canvasContainer) {
       state.resizeObserver = new ResizeObserver(() => {
         if (state.resizeRafId != null) return;
@@ -2059,11 +3189,12 @@
       state.resizeObserver.observe(el.canvasContainer);
     }
     try {
-      const [topoResp, algoResp, dailyResp, studiesResp] = await Promise.all([
+      const [topoResp, algoResp, dailyResp, studiesResp, codexResp] = await Promise.all([
         fetch('/api/topologies'),
         fetch('/api/algorithms'),
         fetch('/api/daily').catch(() => null),
         fetch('/api/studies').catch(() => null),
+        fetch('/api/codex').catch(() => null),
       ]);
       if (!topoResp.ok) throw new Error(`topologies HTTP ${topoResp.status}`);
       if (!algoResp.ok) throw new Error(`algorithms HTTP ${algoResp.status}`);
@@ -2075,12 +3206,20 @@
       if (studiesResp && studiesResp.ok) {
         state.studiesCatalog = await studiesResp.json().catch(() => null);
       }
+      if (codexResp && codexResp.ok) {
+        state.codexEntries = await codexResp.json().catch(() => []);
+        if (window.MinotaurCodex && typeof window.MinotaurCodex.setEntries === 'function') {
+          window.MinotaurCodex.setEntries(state.codexEntries);
+        }
+      }
       if (window.MinotaurGameUI && typeof window.MinotaurGameUI.setCatalogs === 'function') {
         window.MinotaurGameUI.setCatalogs(state.dailySpec, state.studiesCatalog);
       }
       populateTopologies();
       populateAlgorithms();
       applyTopologyControls();
+      applyUrlHashOnInit();
+      updateAlgoCard();
       await generateMaze();
     } catch (err) {
       el.narrationText.textContent = `Failed to load data: ${err.message}`;
@@ -2124,6 +3263,48 @@
         if (window.MinotaurStatsUI && typeof window.MinotaurStatsUI.open === 'function') {
           window.MinotaurStatsUI.open(tab);
         }
+      },
+      openCodex: (algoId) => openCodex(algoId),
+      launchHuntFloor: async (floorSpec) => {
+        if (!floorSpec) return;
+        if (window.MinotaurGameUI) window.MinotaurGameUI.hideCompletionCard();
+        const topoInfo = state.topologies.find((t) => t.id === (floorSpec.topology || 'square'));
+        if (topoInfo) {
+          state.dimension = topoInfo.dimension || 2;
+          state.topology = topoInfo.id;
+          populateTopologies();
+          applyTopologyControls(false);
+          if (floorSpec.width && el.widthInput) {
+            el.widthInput.value = String(Math.max(topoInfo.minWidth, Math.min(topoInfo.maxWidth, floorSpec.width)));
+            if (el.widthVal) el.widthVal.textContent = el.widthInput.value;
+          }
+          if (!topoInfo.singleDim && floorSpec.height && el.heightInput) {
+            el.heightInput.value = String(Math.max(topoInfo.minHeight, Math.min(topoInfo.maxHeight, floorSpec.height)));
+            if (el.heightVal) el.heightVal.textContent = el.heightInput.value;
+          }
+          if (floorSpec.depth && el.depthInput) {
+            el.depthInput.value = String(floorSpec.depth);
+            if (el.depthVal) el.depthVal.textContent = el.depthInput.value;
+          }
+          if (floorSpec.sizeT && el.sizetInput) {
+            el.sizetInput.value = String(floorSpec.sizeT);
+            if (el.sizetVal) el.sizetVal.textContent = el.sizetInput.value;
+          }
+          saveCurrentTopologyDims();
+        }
+        if (floorSpec.algorithm && el.algoSelect) {
+          el.algoSelect.value = floorSpec.algorithm;
+          updateAlgoCard();
+        }
+        if (floorSpec.seed != null && el.seedInput) el.seedInput.value = String(floorSpec.seed);
+        state.playStyle = 'action';
+        syncPlayStyleUI();
+        if (Array.isArray(floorSpec.mutators)) {
+          state.selectedMutators = new Set(floorSpec.mutators);
+          syncMutatorChips();
+        }
+        await generateMaze();
+        await spawnPlayer(floorSpec.carryStats || null);
       },
       showToast: (title, detail, kind) => showToast(title, detail, kind),
     });
@@ -2277,10 +3458,11 @@
     const isSquare = isSquareBase && dim === 2;
     for (const opt of el.algoSelect.options) {
       const algo = state.algorithms.find((a) => a.id === opt.value);
-      opt.disabled = !isSquare && Boolean(algo && algo.gridOnly);
+      opt.disabled = !isAlgoCompatible(algo, topo);
+      opt.title = algoScopeTooltip(algo);
     }
     const selectedAlgo = state.algorithms.find((a) => a.id === el.algoSelect.value);
-    if (!isSquare && selectedAlgo && selectedAlgo.gridOnly) {
+    if (!isAlgoCompatible(selectedAlgo, topo)) {
       el.algoSelect.value = 'dfs';
     }
     updateAlgoCard();
@@ -2481,6 +3663,11 @@
   function updateZoneLegend() {
     const hasZones = Boolean(state.zoneVisuals);
     el.overlayZonesRow.classList.toggle('hidden', !hasZones);
+    const labelSpan = el.overlayZonesRow.querySelector('span');
+    if (labelSpan) {
+      const isChaos = Boolean(state.maze && state.maze.algorithm && state.maze.algorithm.id === 'chaos');
+      labelSpan.textContent = isChaos ? 'Show Algorithm Zones' : 'Show Structural Zones';
+    }
 
     const shouldShow = hasZones && state.showZones;
     const wasHidden = el.zoneLegend.classList.contains('hidden');
@@ -2500,7 +3687,11 @@
 
     const meta = document.createElement('span');
     meta.className = 'zone-legend-meta';
-    const layoutTag = zv.layout === 'patchwork' ? 'Patchwork' : 'Voronoi';
+    const layoutTag = !zv.layout || zv.layout === 'voronoi'
+      ? 'Voronoi'
+      : zv.layout === 'patchwork'
+        ? 'Patchwork'
+        : zv.layout;
     meta.textContent = `${layoutTag} · ${zv.zoneCount} Zones`;
     el.zoneLegend.appendChild(meta);
 
@@ -2556,12 +3747,45 @@
     }
   }
 
+  function isAlgoCompatible(algo, topo) {
+    if (!algo || !topo) return true;
+    const topoId = typeof topo === 'string' ? topo : (topo.id || 'square');
+    const dim = typeof topo === 'object' && topo.dimension ? topo.dimension : 2;
+    const isSquareBase = typeof topo === 'object' ? (topo.baseShape || 'square') === 'square' : topoId === 'square';
+    const isSquare = isSquareBase && dim === 2;
+    if (algo.gridOnly && !isSquare) return false;
+    if (algo.minDimension && dim < algo.minDimension) return false;
+    if (Array.isArray(algo.allowedTopologies) && algo.allowedTopologies.length > 0) {
+      if (!algo.allowedTopologies.includes(topoId)) return false;
+    }
+    return true;
+  }
+
+  function algoScopeTooltip(algo) {
+    if (!algo) return '';
+    if (Array.isArray(algo.allowedTopologies) && algo.allowedTopologies.length > 0) {
+      if (algo.allowedTopologies.length === 1 && algo.allowedTopologies[0] === 'hyper4d') {
+        return '4D Hypercube only';
+      }
+      const names = algo.allowedTopologies.map((id) => {
+        const info = state.topologies.find((t) => t.id === id);
+        return info ? info.name : id;
+      });
+      return `${names.join(', ')} only`;
+    }
+    if (algo.minDimension === 4) return '4D only';
+    if (algo.minDimension === 3) return '3D & 4D only';
+    if (algo.gridOnly) return '2D Square only';
+    return '';
+  }
+
   function populateAlgorithms() {
     el.algoSelect.innerHTML = '';
     for (const algo of state.algorithms) {
       const opt = document.createElement('option');
       opt.value = algo.id;
       opt.textContent = algo.name;
+      opt.title = algoScopeTooltip(algo);
       el.algoSelect.appendChild(opt);
     }
     updateAlgoCard();
@@ -2575,6 +3799,59 @@
     el.algoSpace.textContent = `Space: ${algo.spaceComplexity}`;
     el.algoHow.textContent = algo.howItWorks;
     el.algoBias.textContent = algo.biasAndTexture;
+    const codexEntry = state.codexEntries.find((e) => e.id === algo.id);
+    if (el.algoPersonalityTag) {
+      const tag = codexEntry && codexEntry.personalityTag ? codexEntry.personalityTag : '';
+      el.algoPersonalityTag.textContent = tag;
+      el.algoPersonalityTag.classList.toggle('hidden', !tag);
+    }
+    if (el.algoCodexBadge) {
+      const unlocked = Boolean(window.MinotaurProfile && typeof window.MinotaurProfile.isCodexUnlocked === 'function' && window.MinotaurProfile.isCodexUnlocked(algo.id));
+      el.algoCodexBadge.textContent = unlocked ? '◈ Codex' : '🔒 Codex';
+      el.algoCodexBadge.classList.remove('hidden');
+      el.algoCodexBadge.dataset.algoId = algo.id;
+    }
+    if (el.algoRecommendedBtn) {
+      const recTopo = codexEntry && codexEntry.recommendedTopology ? codexEntry.recommendedTopology : '';
+      const showRec = Boolean(recTopo && recTopo !== state.topology);
+      el.algoRecommendedBtn.classList.toggle('hidden', !showRec);
+      el.algoRecommendedBtn.dataset.recTopo = recTopo;
+      el.algoRecommendedBtn.dataset.recAlgo = algo.id;
+    }
+  }
+
+  function syncMutatorChips() {
+    for (const chip of el.mutatorChips) {
+      const id = chip.dataset.mutator;
+      const active = state.selectedMutators.has(id);
+      chip.classList.toggle('is-active', active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  function applyChaosRecipe(recipeId) {
+    const allowed = new Set(
+      state.algorithms
+        .filter((a) => a.id !== 'chaos' && isAlgoCompatible(a, currentTopologyInfo()))
+        .map((a) => a.id)
+    );
+    const recipes = {
+      classic_vs_modern: ['dfs', 'kruskal', 'wilson', 'origin_shift', 'noise_mst', 'voronoi_crystal'],
+      organic_vs_grid: ['cellular_automata', 'voronoi_crystal', 'recursive_division', 'binary_tree', 'sidewinder', 'eller'],
+      high_branch: ['prim', 'kruskal', 'houston', 'aldous_broder', 'growing_tree'],
+      long_rivers: ['dfs', 'hunt_and_kill', 'backbite', 'knotted_corridor', 'hopf_fibration', 'klein_bottle'],
+    };
+    const pool = (recipes[recipeId] || []).filter((id) => allowed.has(id));
+    if (pool.length < 2) {
+      const fallback = Array.from(allowed).slice(0, 4);
+      state.chaos.allMode = false;
+      state.chaos.selectedAlgos = new Set(fallback);
+    } else {
+      state.chaos.allMode = false;
+      state.chaos.selectedAlgos = new Set(pool);
+    }
+    if (typeof updateChaosPanel === 'function') updateChaosPanel();
+    playSfx('click');
   }
 
   function bindEvents() {
@@ -2676,7 +3953,7 @@
     if (window.MinotaurCube3D && typeof window.MinotaurCube3D.attachCanvasInteractions === 'function') {
       window.MinotaurCube3D.attachCanvasInteractions(
         el.canvas,
-        () => isCube3D(),
+        () => isCube3D() && !(window.MinotaurScreensaver && window.MinotaurScreensaver.isActive()),
         state.cube3dView,
         () => {
           if (state.player.active) {
@@ -2697,7 +3974,7 @@
     if (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.attachCanvasInteractions === 'function') {
       window.MinotaurHyper4D.attachCanvasInteractions(
         el.canvas,
-        () => isHyper4D(),
+        () => isHyper4D() && !(window.MinotaurScreensaver && window.MinotaurScreensaver.isActive()),
         state.hyper4dView,
         () => {
           if (state.player.active) {
@@ -2743,6 +4020,14 @@
         state.hyper4dView.ghostTemporal = !state.hyper4dView.ghostTemporal;
         updateHyper4DToolbar();
         renderHyperViews();
+      });
+    }
+    if (el.hyper4dWireOpacity) {
+      el.hyper4dWireOpacity.addEventListener('input', () => {
+        setHyperWireOpacity((parseFloat(el.hyper4dWireOpacity.value) || 0) / 100);
+      });
+      el.hyper4dWireOpacity.addEventListener('pointerup', () => {
+        el.hyper4dWireOpacity.blur();
       });
     }
     if (el.hyper4dRiftsBtn) {
@@ -2876,6 +4161,26 @@
     for (const btn of el.cube3dModeBtns) {
       btn.addEventListener('click', () => {
         setCubeViewMode(btn.dataset.viewMode, true);
+      });
+    }
+    if (el.cube3dWireOpacity) {
+      el.cube3dWireOpacity.addEventListener('input', () => {
+        setCubeWireOpacity((parseFloat(el.cube3dWireOpacity.value) || 0) / 100);
+      });
+      el.cube3dWireOpacity.addEventListener('pointerup', () => {
+        el.cube3dWireOpacity.blur();
+      });
+    }
+    if (el.cube3dWireContrast) {
+      el.cube3dWireContrast.addEventListener('input', () => {
+        setCubeWireContrast((parseFloat(el.cube3dWireContrast.value) || 100) / 100, true);
+      });
+      el.cube3dWireContrast.addEventListener('pointerup', () => {
+        el.cube3dWireContrast.blur();
+      });
+      el.cube3dWireContrast.addEventListener('dblclick', () => {
+        setCubeWireContrast(1.0, true);
+        el.cube3dWireContrast.blur();
       });
     }
 
@@ -3018,6 +4323,8 @@
 
     el.overlaySolution.addEventListener('change', () => {
       state.showSolution = el.overlaySolution.checked;
+      if (isHyper4D()) updateHyperControls();
+      else if (isCube3D()) updateCubeControls();
       render();
     });
     el.overlayHeatmap.addEventListener('change', () => {
@@ -3188,6 +4495,13 @@
         playSfx('click');
       });
     }
+    if (el.screensaverBtn) {
+      el.screensaverBtn.addEventListener('click', () => {
+        if (window.MinotaurScreensaver && typeof window.MinotaurScreensaver.toggle === 'function') {
+          window.MinotaurScreensaver.toggle();
+        }
+      });
+    }
     if (el.sfxBtn) {
       el.sfxBtn.addEventListener('click', () => {
         if (window.MinotaurSFX && typeof window.MinotaurSFX.toggle === 'function') {
@@ -3207,6 +4521,150 @@
     }
     if (el.copySeedBtn) {
       el.copySeedBtn.addEventListener('click', () => copyCurrentSeed());
+    }
+    if (el.copyLinkBtn) {
+      el.copyLinkBtn.addEventListener('click', () => copyShareLink());
+    }
+    if (el.codexBtn) {
+      el.codexBtn.addEventListener('click', () => {
+        if (window.MinotaurCodex && window.MinotaurCodex.isOpen()) window.MinotaurCodex.close();
+        else openCodex();
+      });
+    }
+    if (el.algoCodexBadge) {
+      el.algoCodexBadge.addEventListener('click', () => {
+        openCodex(el.algoCodexBadge.dataset.algoId || el.algoSelect.value);
+      });
+    }
+    if (el.algoRecommendedBtn) {
+      el.algoRecommendedBtn.addEventListener('click', () => {
+        const recTopo = el.algoRecommendedBtn.dataset.recTopo;
+        const recAlgo = el.algoRecommendedBtn.dataset.recAlgo;
+        const topoInfo = state.topologies.find((t) => t.id === recTopo);
+        if (topoInfo) {
+          state.dimension = topoInfo.dimension || 2;
+          state.topology = topoInfo.id;
+          populateTopologies();
+          applyTopologyControls(true);
+        }
+        if (recAlgo && el.algoSelect) {
+          el.algoSelect.value = recAlgo;
+          updateAlgoCard();
+        }
+        generateMaze();
+      });
+    }
+    for (const btn of el.chaosRecipeBtns) {
+      btn.addEventListener('click', () => applyChaosRecipe(btn.dataset.recipe));
+    }
+    for (const chip of el.mutatorChips) {
+      chip.addEventListener('click', () => {
+        const id = chip.dataset.mutator;
+        if (!id) return;
+        if (state.selectedMutators.has(id)) state.selectedMutators.delete(id);
+        else state.selectedMutators.add(id);
+        syncMutatorChips();
+        playSfx('mutator');
+      });
+    }
+    if (el.openHuntBtn) {
+      el.openHuntBtn.addEventListener('click', () => {
+        if (window.MinotaurGameUI && typeof window.MinotaurGameUI.openJournal === 'function') {
+          window.MinotaurGameUI.openJournal('hunt');
+        }
+      });
+    }
+    if (el.cube3dExplodeSlider) {
+      el.cube3dExplodeSlider.addEventListener('input', () => {
+        setCubeExplodeSpacing(parseInt(el.cube3dExplodeSlider.value, 10) / 100, true);
+      });
+      el.cube3dExplodeSlider.addEventListener('dblclick', () => {
+        setCubeExplodeSpacing(2.15, true);
+      });
+    }
+    if (el.hyper4dExplodeSlider) {
+      el.hyper4dExplodeSlider.addEventListener('input', () => {
+        setHyperExplodeSpacing(parseInt(el.hyper4dExplodeSlider.value, 10) / 100, true);
+      });
+      el.hyper4dExplodeSlider.addEventListener('dblclick', () => {
+        setHyperExplodeSpacing(2.05, true);
+      });
+    }
+    if (el.themeAutoBtn) {
+      el.themeAutoBtn.addEventListener('click', () => {
+        applyTheme('auto', true);
+        playSfx('click');
+      });
+    }
+    if (el.prefSfxVolume) {
+      el.prefSfxVolume.addEventListener('input', () => {
+        const pct = Math.max(0, Math.min(100, parseInt(el.prefSfxVolume.value, 10) || 0));
+        if (el.prefSfxVolumeVal) el.prefSfxVolumeVal.textContent = `${pct}%`;
+        if (window.MinotaurSFX && typeof window.MinotaurSFX.setVolume === 'function') {
+          window.MinotaurSFX.setVolume(pct / 100);
+        }
+      });
+    }
+    if (el.prefGalleryContrast) {
+      el.prefGalleryContrast.addEventListener('change', () => {
+        setUiFlag('galleryHighContrast', Boolean(el.prefGalleryContrast.checked));
+      });
+    }
+    for (const btn of el.touchSpatialBtns) {
+      btn.addEventListener('click', () => {
+        const dir = btn.dataset.touchDir;
+        if (dir && state.player.active) enqueueMove(dir);
+      });
+    }
+    // 2D swipe-to-move touch gesture on the main canvas
+    if (el.canvas) {
+      let touchStart = null;
+      el.canvas.addEventListener('touchstart', (ev) => {
+        if (!state.player.active || isCube3D() || isHyper4D() || ev.touches.length !== 1) return;
+        touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      }, { passive: true });
+      el.canvas.addEventListener('touchend', (ev) => {
+        if (!touchStart || !state.player.active || ev.changedTouches.length !== 1) {
+          touchStart = null;
+          return;
+        }
+        const dx = ev.changedTouches[0].clientX - touchStart.x;
+        const dy = ev.changedTouches[0].clientY - touchStart.y;
+        touchStart = null;
+        if (Math.hypot(dx, dy) < 28) return;
+        if (Math.abs(dx) > Math.abs(dy)) enqueueMove(dx > 0 ? 'east' : 'west');
+        else enqueueMove(dy > 0 ? 'south' : 'north');
+      }, { passive: true });
+      el.canvas.addEventListener('mousemove', (ev) => {
+        if (!el.zoneHoverTooltip) return;
+        if (!state.showZones || !state.maze || !state.maze.zones || !state.maze.cellZones || isCube3D() || isHyper4D() || state.maze.poly) {
+          el.zoneHoverTooltip.classList.add('hidden');
+          return;
+        }
+        const rect = el.canvas.getBoundingClientRect();
+        const cx = ev.clientX - rect.left;
+        const cy = ev.clientY - rect.top;
+        const gx = Math.floor((cx / Math.max(1, rect.width)) * state.maze.width);
+        const gy = Math.floor((cy / Math.max(1, rect.height)) * state.maze.height);
+        if (gx < 0 || gy < 0 || gx >= state.maze.width || gy >= state.maze.height) {
+          el.zoneHoverTooltip.classList.add('hidden');
+          return;
+        }
+        const zIdx = state.maze.cellZones[gy * state.maze.width + gx];
+        const zone = state.maze.zones[zIdx];
+        if (!zone) {
+          el.zoneHoverTooltip.classList.add('hidden');
+          return;
+        }
+        const algoName = zone.algorithmName || zone.algorithmId || 'Zone';
+        el.zoneHoverTooltip.textContent = `${algoName}${zone.label ? ` · ${zone.label}` : ''}`;
+        el.zoneHoverTooltip.style.left = `${ev.clientX}px`;
+        el.zoneHoverTooltip.style.top = `${ev.clientY}px`;
+        el.zoneHoverTooltip.classList.remove('hidden');
+      });
+      el.canvas.addEventListener('mouseleave', () => {
+        if (el.zoneHoverTooltip) el.zoneHoverTooltip.classList.add('hidden');
+      });
     }
     if (el.quickPlayBtn) {
       el.quickPlayBtn.addEventListener('click', () => spawnPlayer());
@@ -3269,6 +4727,33 @@
     }
     if (el.prefCompactHud) {
       el.prefCompactHud.addEventListener('change', () => setUiFlag('compactHud', el.prefCompactHud.checked));
+    }
+    if (el.prefScreensaverIdle) {
+      el.prefScreensaverIdle.addEventListener('change', () => {
+        const mins = parseInt(el.prefScreensaverIdle.value, 10);
+        const safe = VALID_SS_IDLE_MINUTES.includes(mins) ? mins : 0;
+        setUiValue('screensaverIdleMinutes', safe);
+        if (window.MinotaurScreensaver && typeof window.MinotaurScreensaver.setIdleTimeoutMinutes === 'function') {
+          window.MinotaurScreensaver.setIdleTimeoutMinutes(safe);
+        }
+      });
+    }
+    if (el.prefScreensaverCaption) {
+      el.prefScreensaverCaption.addEventListener('change', () => {
+        const enabled = Boolean(el.prefScreensaverCaption.checked);
+        setUiValue('screensaverCaption', enabled);
+        if (window.MinotaurScreensaver && typeof window.MinotaurScreensaver.setCaptionEnabled === 'function') {
+          window.MinotaurScreensaver.setCaptionEnabled(enabled);
+        }
+      });
+    }
+    if (el.launchScreensaverFromSettings) {
+      el.launchScreensaverFromSettings.addEventListener('click', () => {
+        closeSettings();
+        if (window.MinotaurScreensaver && typeof window.MinotaurScreensaver.start === 'function') {
+          window.MinotaurScreensaver.start({ trigger: 'manual' });
+        }
+      });
     }
   }
 
@@ -3537,7 +5022,14 @@
       state.bump = null;
       if (data.maze.cube3d) {
         const cv = state.cube3dView;
-        const spread = cv.viewMode === 'exploded' ? 1.95 : 1.0;
+        if (cv.viewMode === 'cutaway' || cv.viewMode === 'xray') {
+          cv.viewMode = 'nowalls';
+        } else if (cv.viewMode === 'slice') {
+          cv.viewMode = 'walls';
+        } else if (!CUBE3D_MODES.includes(cv.viewMode)) {
+          cv.viewMode = 'nowalls';
+        }
+        const spread = cv.viewMode === 'exploded' ? state.cubeExplodeSpacing : 1.0;
         cv.zSpread = spread;
         cv.targetZSpread = spread;
         clampCubeSliceIndex();
@@ -3575,7 +5067,7 @@
         } else if (!HYPER4D_INNER_MODES.includes(hv.innerMode)) {
           hv.innerMode = 'nowalls';
         }
-        const spread = (hv.viewMode === 'morph' && hv.innerMode === 'exploded') ? 2.05 : 1.0;
+        const spread = ((hv.viewMode === 'morph' || hv.viewMode === 'gallery') && hv.innerMode === 'exploded') ? state.hyperExplodeSpacing : 1.0;
         hv.zSpread = spread;
         hv.targetZSpread = spread;
         hv.sliceH = clampH(hv.sliceH);
@@ -3590,7 +5082,9 @@
       el.scrubber.max = String(data.maze.steps.length);
       el.spawnBtn.disabled = false;
       if (el.quickPlayBtn) el.quickPlayBtn.disabled = false;
+      if (el.copyLinkBtn) el.copyLinkBtn.classList.remove('hidden');
       el.despawnBtn.disabled = true;
+      state.lastMutationCount = 0;
 
       updateZoneLegend();
       resizeCanvas();
@@ -3627,7 +5121,7 @@
     el.optRpgRow.classList.toggle('disabled', !enabled);
   }
 
-  async function spawnPlayer() {
+  async function spawnPlayer(carryStats = null) {
     if (!state.sessionId || !state.maze) return;
 
     // Blur focused buttons/inputs so arrow keys control the player immediately.
@@ -3659,6 +5153,7 @@
     const rpg = enemies && el.optRpg.checked;
     const wideCorridors = el.optWide.checked;
 
+    const activeMutators = Array.from(state.selectedMutators);
     let spawnBody;
     if (state.playStyle === 'action') {
       spawnBody = {
@@ -3666,7 +5161,15 @@
         rpg,
         wideCorridors,
         playMode: 'action',
+        mutators: activeMutators,
       };
+      if (carryStats && typeof carryStats === 'object') {
+        if (Number.isFinite(carryStats.hp)) spawnBody.carryHp = carryStats.hp;
+        if (Number.isFinite(carryStats.maxHp)) spawnBody.carryMaxHp = carryStats.maxHp;
+        if (Number.isFinite(carryStats.level)) spawnBody.carryLevel = carryStats.level;
+        if (Number.isFinite(carryStats.xp)) spawnBody.carryXp = carryStats.xp;
+        if (Number.isFinite(carryStats.attack)) spawnBody.carryAttack = carryStats.attack;
+      }
     } else if (state.playStyle === 'time_trial') {
       spawnBody = {
         playMode: 'time_trial',
@@ -3675,6 +5178,7 @@
         waystoneCount: state.waystoneCount || 0,
         fogRadius: state.fogRadius || 0,
         allowUndo: false,
+        mutators: activeMutators,
       };
     } else {
       spawnBody = {
@@ -3684,6 +5188,7 @@
         fogRadius: state.fogRadius || 0,
         allowUndo: true,
         wideCorridors,
+        mutators: activeMutators,
       };
     }
 
@@ -3736,7 +5241,7 @@
       }
       if (isCube3D()) {
         if (!state.cube3dView.userPickedMode) {
-          setCubeViewMode('cutaway', false);
+          setCubeViewMode('nowalls', false);
         }
         state.cube3dView.autoFollowSlice = true;
         state.cube3dView.sliceIndex = cubePlayerSliceCoord();
@@ -3773,7 +5278,8 @@
       startHudTimer();
       updateUI();
       if (isHyper4D()) renderHyperViews();
-      else renderCubeViews();
+      else if (isCube3D()) renderCubeViews();
+      else render();
     } catch (err) {
       if (state.sessionId === mySid && state.playerRunSeq === myRunSeq) {
         el.narrationText.textContent = `Could not spawn player: ${err.message}`;
@@ -3897,18 +5403,33 @@
           const newWsFound = Array.isArray(state.player.waystones)
             ? state.player.waystones.filter((w) => w && w.collected).length
             : 0;
+          const fxPt = playerCanvasCenter();
           if (!data.blocked) {
             recordGhostSample();
             if (newWsFound > prevWsFound) {
               playSfx('waystone');
+              triggerFxBurst('waystone', fxPt.x, fxPt.y);
+            } else if (action.type === 'dir' && (action.dir === 'future' || action.dir === 'past')) {
+              playSfx('portal');
+              showOnboardingHint('portal4d', 'Tip: Press Tab to rotate 4D hyperplanes (XYZ / TYZ / XTZ / XYT).');
             } else if (!data.leveledUp && !data.combat && !data.healed && (state.player.moves || 0) > prevMoves) {
               playSfx('step');
+            }
+          }
+          if (state.player.mutationCount && state.player.mutationCount > (state.lastMutationCount || 0)) {
+            state.lastMutationCount = state.player.mutationCount;
+            playSfx('mutator');
+            triggerFxBurst('mutator', fxPt.x, fxPt.y);
+            triggerFxShake(3, 180);
+            if (state.player.wallSnapshot && state.walls && state.player.wallSnapshot.length === state.walls.length) {
+              state.walls.set(state.player.wallSnapshot);
             }
           }
           if (data.blocked && action.type === 'dir') {
             state.bump = { dir: action.dir, untilMs: performance.now() + 140 };
             scheduleBumpClear();
             playSfx('bump');
+            triggerFxShake(2, 100);
           }
           if (data.leveledUp || data.combat || data.healed) {
             let flashKind = 'combat';
@@ -3916,13 +5437,29 @@
               flashKind = 'levelup';
               playSfx('levelup');
               pulseStage('levelup');
+              triggerFxBurst('levelup', fxPt.x, fxPt.y);
             } else if (data.healed) {
               flashKind = 'heal';
               playSfx('potion');
               pulseStage('heal');
+              triggerFxBurst('potion', fxPt.x, fxPt.y);
             } else if (data.combat) {
-              playSfx('hit');
-              if ((state.player.hp || 0) < prevHp) pulseStage('damage');
+              const hitGuardian = Boolean(data.guardianEngaged || (state.player.lastEvent || '').toLowerCase().includes('guardian'));
+              const slainGuardian = Boolean(data.guardianSlain || (state.player.lastEvent || '').toLowerCase().includes('guardian slain'));
+              if (slainGuardian) {
+                playSfx('guardian_slain');
+                triggerFxBurst('guardian', fxPt.x, fxPt.y);
+                triggerFxShake(5, 260);
+              } else if (hitGuardian) {
+                playSfx('guardian');
+                triggerFxShake(4, 200);
+              } else {
+                playSfx('hit');
+              }
+              if ((state.player.hp || 0) < prevHp) {
+                pulseStage('damage');
+                triggerFxBurst('defeat', fxPt.x, fxPt.y, { count: 10, scale: 0.7 });
+              }
             }
             state.combatFlash = {
               kind: flashKind,
@@ -3936,7 +5473,8 @@
           }
           updateUI();
           if (isHyper4D()) renderHyperViews();
-          else renderCubeViews();
+          else if (isCube3D()) renderCubeViews();
+          else render();
         } catch (err) {
           if (state.sessionId === mySid && state.playerRunSeq === myRunSeq) {
             el.narrationText.textContent = `Move error: ${err && err.message ? err.message : 'network error'}`;
@@ -4024,14 +5562,16 @@
       if (data.player) state.player = data.player;
       updateUI();
       if (isHyper4D()) renderHyperViews();
-      else renderCubeViews();
+      else if (isCube3D()) renderCubeViews();
+      else render();
       if (state.echoHintTimerId != null) clearTimeout(state.echoHintTimerId);
       state.echoHintTimerId = setTimeout(() => {
         state.echoHintTimerId = null;
         if (state.echoHint && performance.now() >= state.echoHint.untilMs) {
           state.echoHint = null;
           if (isHyper4D()) renderHyperViews();
-          else renderCubeViews();
+          else if (isCube3D()) renderCubeViews();
+          else render();
         }
       }, 2650);
     } catch (err) {
@@ -4057,7 +5597,8 @@
       if (state.ghostTrail.length > 1) state.ghostTrail.pop();
       updateUI();
       if (isHyper4D()) renderHyperViews();
-      else renderCubeViews();
+      else if (isCube3D()) renderCubeViews();
+      else render();
     } catch (err) {
       if (state.sessionId === mySid && state.playerRunSeq === myRunSeq) {
         el.narrationText.textContent = `Undo error: ${err && err.message ? err.message : 'network error'}`;
@@ -4083,7 +5624,8 @@
       handlePuzzleRunEnded();
       updateUI();
       if (isHyper4D()) renderHyperViews();
-      else renderCubeViews();
+      else if (isCube3D()) renderCubeViews();
+      else render();
     } catch (err) {
       if (state.sessionId === mySid && state.playerRunSeq === myRunSeq) {
         el.narrationText.textContent = `Timeout sync error: ${err && err.message ? err.message : 'network error'}`;
@@ -4102,12 +5644,16 @@
     if (state.lastRunRecordedKey === recId) return;
     state.lastRunRecordedKey = recId;
 
+    const endFxPt = playerCanvasCenter();
     if (state.player.solved) {
       playSfx('victory');
       pulseStage('victory');
+      triggerFxBurst('victory', endFxPt.x, endFxPt.y);
     } else {
       playSfx('defeat');
       pulseStage('damage');
+      triggerFxBurst('defeat', endFxPt.x, endFxPt.y);
+      triggerFxShake(5, 280);
     }
 
     let runRecord = null;
@@ -4119,6 +5665,21 @@
         dailyDate: state.activeDailyDate,
         studyId: state.activeStudy ? state.activeStudy.id : null,
       });
+    }
+
+    if (runRecord && Array.isArray(runRecord.newlyUnlockedCodex) && runRecord.newlyUnlockedCodex.length > 0) {
+      state.codexUnread = true;
+      updateCodexUnreadDot();
+      updateAlgoCard();
+      playSfx('unlock');
+      for (const algoId of runRecord.newlyUnlockedCodex) {
+        const entry = state.codexEntries.find((e) => e.id === algoId);
+        const label = entry ? entry.name : algoId;
+        showToast('◈ Codex Unlocked!', `${label} added to Algorithm Codex (B).`, 'gold');
+      }
+      if (window.MinotaurCodex && typeof window.MinotaurCodex.refresh === 'function') {
+        window.MinotaurCodex.refresh();
+      }
     }
 
     if (window.MinotaurStatsUI && typeof window.MinotaurStatsUI.refresh === 'function') {
@@ -4625,15 +6186,41 @@
   // --- Keyboard Controls ---
 
   function handleKeyDown(e) {
+    // Exclusive Full Screen toggle works globally (F11 or Alt+Enter), even over screensaver/modals.
+    const isF11Toggle = e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+    const isAltEnterToggle = e.key === 'Enter' && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
+    if (isF11Toggle || isAltEnterToggle) {
+      if (isDesktopFrameless() || canUseBrowserFullscreen()) {
+        e.preventDefault();
+        if (!e.repeat) {
+          toggleExclusiveFullscreen();
+        }
+        return;
+      }
+    }
+
+    if (window.MinotaurScreensaver && window.MinotaurScreensaver.isActive()) {
+      if (window.MinotaurScreensaver.handleKeyDown(e)) return;
+    }
+
     const statsOpen = Boolean(window.MinotaurStatsUI && typeof window.MinotaurStatsUI.isOpen === 'function' && window.MinotaurStatsUI.isOpen());
+    const codexOpen = Boolean(window.MinotaurCodex && typeof window.MinotaurCodex.isOpen === 'function' && window.MinotaurCodex.isOpen());
     const journalOpen = Boolean(window.MinotaurGameUI && window.MinotaurGameUI.isJournalOpen && window.MinotaurGameUI.isJournalOpen());
     const completionOpen = Boolean(window.MinotaurGameUI && window.MinotaurGameUI.isCompletionOpen && window.MinotaurGameUI.isCompletionOpen());
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+    const typingInField = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target && e.target.isContentEditable);
 
-    // Esc priority: #hotkeys-modal -> #stats-modal -> #journal-modal -> #settings-modal -> #completion-card -> #legend-popover
-    if (e.key === 'Escape') {
+    // Esc priority: #hotkeys-modal -> #codex-modal -> #stats-modal -> #journal-modal -> #settings-modal -> #completion-card -> #legend-popover -> exclusive fullscreen
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       if (state.hotkeysOpen) {
         e.preventDefault();
         closeHotkeys();
+        return;
+      }
+      if (codexOpen) {
+        e.preventDefault();
+        window.MinotaurCodex.close();
+        if (el.codexBtn) el.codexBtn.setAttribute('aria-expanded', 'false');
         return;
       }
       if (statsOpen) {
@@ -4661,6 +6248,11 @@
         setUiFlag('legendOpen', false);
         return;
       }
+      if (isFullscreenActive() && !typingInField) {
+        e.preventDefault();
+        toggleExclusiveFullscreen(false);
+        return;
+      }
     }
 
     if (state.hotkeysOpen) {
@@ -4684,8 +6276,6 @@
       return;
     }
 
-    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-    const typingInField = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target && e.target.isContentEditable);
     const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
 
     if (completionOpen) {
@@ -4735,11 +6325,30 @@
           return;
         }
       }
+      if (e.key === 'b' || e.key === 'B') {
+        if (window.MinotaurCodex && typeof window.MinotaurCodex.open === 'function') {
+          e.preventDefault();
+          if (codexOpen) {
+            window.MinotaurCodex.close();
+            if (el.codexBtn) el.codexBtn.setAttribute('aria-expanded', 'false');
+          } else {
+            openCodex();
+          }
+          return;
+        }
+      }
       if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setUiFlag('focusMode', !state.ui.focusMode);
         playSfx('click');
         return;
+      }
+      if (e.shiftKey && (e.key === 'S' || e.key === 's')) {
+        if (window.MinotaurScreensaver && typeof window.MinotaurScreensaver.toggle === 'function') {
+          e.preventDefault();
+          window.MinotaurScreensaver.toggle();
+          return;
+        }
       }
       if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
@@ -5101,15 +6710,26 @@
       btn.classList.toggle('hidden', hide);
       btn.classList.toggle('active', pId === plane.id);
     }
+    const showInnerBar = vs.viewMode === 'morph' || vs.viewMode === 'gallery';
     if (el.hyper4dInnerBar) {
-      el.hyper4dInnerBar.classList.toggle('hidden', vs.viewMode !== 'morph');
+      el.hyper4dInnerBar.classList.toggle('hidden', !showInnerBar);
     }
     for (const btn of el.hyper4dInnerBtns) {
       btn.classList.toggle('active', btn.dataset.h4Inner === vs.innerMode);
     }
     if (el.hyper4dWStepper) {
-      const showW = vs.viewMode === 'morph' && (vs.innerMode === 'walls' || vs.innerMode === 'exploded');
+      const showW = showInnerBar && (vs.innerMode === 'walls' || vs.innerMode === 'exploded');
       el.hyper4dWStepper.classList.toggle('hidden', !showW);
+    }
+    if (el.hyper4dExplodeBar) {
+      const showExplode = showInnerBar && vs.innerMode === 'exploded';
+      el.hyper4dExplodeBar.classList.toggle('hidden', !showExplode);
+    }
+    if (el.hyper4dExplodeSlider && document.activeElement !== el.hyper4dExplodeSlider) {
+      el.hyper4dExplodeSlider.value = String(Math.round((state.hyperExplodeSpacing || 2.05) * 100));
+    }
+    if (el.hyper4dExplodeVal) {
+      el.hyper4dExplodeVal.textContent = `${(state.hyperExplodeSpacing || 2.05).toFixed(2)}×`;
     }
     if (el.hyper4dWLabel) {
       el.hyper4dWLabel.textContent = `${plane.wName} ${curW}/${maxW}`;
@@ -5117,10 +6737,22 @@
     if (el.hyper4dWPrev) el.hyper4dWPrev.disabled = curW <= 0;
     if (el.hyper4dWNext) el.hyper4dWNext.disabled = curW >= maxW;
     if (el.hyper4dGhostBtn) {
+      el.hyper4dGhostBtn.classList.toggle('hidden', vs.viewMode !== 'morph');
       el.hyper4dGhostBtn.textContent = `Ghost ${plane.hName}±1`;
       el.hyper4dGhostBtn.classList.toggle('active', Boolean(vs.ghostTemporal));
       el.hyper4dGhostBtn.title = `Overlay adjacent ${plane.hNegLabel} (${plane.hName}−1, magenta) & ${plane.hPosLabel} (${plane.hName}+1, cyan) corridors and targets on this slice`;
       el.hyper4dGhostBtn.setAttribute('aria-pressed', String(Boolean(vs.ghostTemporal)));
+    }
+    const showWireBar = vs.viewMode === 'tesseract' || vs.innerMode !== 'exploded';
+    if (el.hyper4dWireBar) {
+      el.hyper4dWireBar.classList.toggle('hidden', !showWireBar);
+    }
+    const hWirePct = Math.round(((vs.wireOpacity != null ? vs.wireOpacity : 0.75)) * 100);
+    if (el.hyper4dWireOpacity && document.activeElement !== el.hyper4dWireOpacity) {
+      el.hyper4dWireOpacity.value = String(hWirePct);
+    }
+    if (el.hyper4dWireVal) {
+      el.hyper4dWireVal.textContent = `${hWirePct}%`;
     }
     if (el.hyper4dGalleryBar) {
       el.hyper4dGalleryBar.classList.toggle('hidden', vs.viewMode !== 'gallery');
@@ -5314,6 +6946,17 @@
         if (pc) potionHs.add([pc.x, pc.y, pc.z, pc.t][hAxisIdx]);
       }
 
+      const startCell4 = (state.player.startCell != null ? state.player.startCell : h4.startCell) || 0;
+      const start4d = poly4d
+        ? polyCellCoord4D(startCell4)
+        : (state.player.start4d || (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.cellToCoord === 'function'
+          ? window.MinotaurHyper4D.cellToCoord(startCell4, h4.width, h4.height, h4.depth)
+          : { x: 0, y: 0, z: 0, t: 0 }));
+      const startArr = [start4d.x, start4d.y, start4d.z, start4d.t];
+      const showSolutionPips4 = Boolean(state.showSolution && Array.isArray(h4.optimalCells) && h4.optimalCells.length >= 2);
+      const showGoalPip4 = (state.player.active && !state.player.goalHidden) || showSolutionPips4;
+      const showStartPip4 = (state.player.active && ((state.player.moves || 0) > 0 || showSolutionPips4)) || showSolutionPips4;
+
       for (let hv = 0; hv < dimH; hv++) {
         const pill = document.createElement('button');
         pill.type = 'button';
@@ -5329,7 +6972,13 @@
           pip.title = 'Player';
           pill.appendChild(pip);
         }
-        if (hv === goalArr[hAxisIdx]) {
+        if (showStartPip4 && hv === startArr[hAxisIdx] && (!(state.player.active && (state.player.moves || 0) === 0 && hv === posArr[hAxisIdx]))) {
+          const pip = document.createElement('span');
+          pip.className = 'cube3d-pip start';
+          pip.title = 'Start';
+          pill.appendChild(pip);
+        }
+        if (showGoalPip4 && hv === goalArr[hAxisIdx]) {
           const pip = document.createElement('span');
           pip.className = 'cube3d-pip goal';
           pip.title = 'Goal';
@@ -5382,6 +7031,17 @@
         }
       }
 
+      const startCell4w = (state.player.startCell != null ? state.player.startCell : h4.startCell) || 0;
+      const start4dw = poly4d
+        ? polyCellCoord4D(startCell4w)
+        : (state.player.start4d || (window.MinotaurHyper4D && typeof window.MinotaurHyper4D.cellToCoord === 'function'
+          ? window.MinotaurHyper4D.cellToCoord(startCell4w, h4.width, h4.height, h4.depth)
+          : { x: 0, y: 0, z: 0, t: 0 }));
+      const startArrW = [start4dw.x, start4dw.y, start4dw.z, start4dw.t];
+      const showSolutionPips4w = Boolean(state.showSolution && Array.isArray(h4.optimalCells) && h4.optimalCells.length >= 2);
+      const showGoalPip4w = (state.player.active && !state.player.goalHidden) || showSolutionPips4w;
+      const showStartPip4w = (state.player.active && ((state.player.moves || 0) > 0 || showSolutionPips4w)) || showSolutionPips4w;
+
       for (let wv = 0; wv < dimW; wv++) {
         const pill = document.createElement('button');
         pill.type = 'button';
@@ -5392,7 +7052,13 @@
           pip.className = 'cube3d-pip player';
           pill.appendChild(pip);
         }
-        if (goalArr[hAxisIdx] === vs.sliceH && wv === goalArr[wAxisIdx]) {
+        if (showStartPip4w && startArrW[hAxisIdx] === vs.sliceH && wv === startArrW[wAxisIdx] && (!(state.player.active && (state.player.moves || 0) === 0 && posArr[hAxisIdx] === vs.sliceH && wv === posArr[wAxisIdx]))) {
+          const pip = document.createElement('span');
+          pip.className = 'cube3d-pip start';
+          pip.title = 'Start';
+          pill.appendChild(pip);
+        }
+        if (showGoalPip4w && goalArr[hAxisIdx] === vs.sliceH && wv === goalArr[wAxisIdx]) {
           const pip = document.createElement('span');
           pip.className = 'cube3d-pip goal';
           pill.appendChild(pip);
@@ -5720,12 +7386,38 @@
 
     const vs = state.cube3dView;
     const poly3d = isPoly3D();
-    const showSliceBar = vs.viewMode === 'slice' || vs.viewMode === 'exploded';
+    const showSliceBar = vs.viewMode === 'walls' || vs.viewMode === 'exploded';
     if (el.cube3dSliceBar) {
       el.cube3dSliceBar.classList.toggle('hidden', !showSliceBar);
     }
     if (el.cube3dAxisGroup) {
-      el.cube3dAxisGroup.classList.toggle('hidden', poly3d || vs.viewMode !== 'slice');
+      el.cube3dAxisGroup.classList.toggle('hidden', poly3d || vs.viewMode !== 'walls');
+    }
+    if (el.cube3dWireBar) {
+      el.cube3dWireBar.classList.toggle('hidden', vs.viewMode === 'exploded');
+    }
+    if (el.cube3dExplodeBar) {
+      el.cube3dExplodeBar.classList.toggle('hidden', vs.viewMode !== 'exploded');
+    }
+    if (el.cube3dExplodeSlider && document.activeElement !== el.cube3dExplodeSlider) {
+      el.cube3dExplodeSlider.value = String(Math.round((state.cubeExplodeSpacing || 2.15) * 100));
+    }
+    if (el.cube3dExplodeVal) {
+      el.cube3dExplodeVal.textContent = `${(state.cubeExplodeSpacing || 2.15).toFixed(2)}×`;
+    }
+    const wirePct = Math.round(((vs.wireOpacity != null ? vs.wireOpacity : 0.75)) * 100);
+    if (el.cube3dWireOpacity && document.activeElement !== el.cube3dWireOpacity) {
+      el.cube3dWireOpacity.value = String(wirePct);
+    }
+    if (el.cube3dWireVal) {
+      el.cube3dWireVal.textContent = `${wirePct}%`;
+    }
+    const contrastPct = Math.round(((vs.wireContrast != null ? vs.wireContrast : 1.0)) * 100);
+    if (el.cube3dWireContrast && document.activeElement !== el.cube3dWireContrast) {
+      el.cube3dWireContrast.value = String(contrastPct);
+    }
+    if (el.cube3dContrastVal) {
+      el.cube3dContrastVal.textContent = `${contrastPct}%`;
     }
     for (const btn of el.cube3dModeBtns) {
       btn.classList.toggle('active', btn.dataset.viewMode === vs.viewMode);
@@ -5883,6 +7575,16 @@
         }
       }
 
+      const startCell3 = (state.player.startCell != null ? state.player.startCell : c3.startCell) || 0;
+      const sCoord = poly3d
+        ? polyCellLayer3D(startCell3)
+        : coordForAxis(state.player.start3d || (window.MinotaurCube3D
+          ? window.MinotaurCube3D.cellToCoord(startCell3, c3.width, c3.height)
+          : { x: 0, y: 0, z: 0 }));
+      const showSolutionPips3 = Boolean(state.showSolution && Array.isArray(c3.optimalCells) && c3.optimalCells.length >= 2);
+      const showGoalPip3 = (state.player.active && !state.player.goalHidden) || showSolutionPips3;
+      const showStartPip3 = (state.player.active && ((state.player.moves || 0) > 0 || showSolutionPips3)) || showSolutionPips3;
+
       const prefix = poly3d ? layerPrefix : (axis === 'z' ? 'L' : axis.toUpperCase());
       for (let i = 0; i < sliceLimit; i++) {
         const pill = document.createElement('button');
@@ -5895,7 +7597,13 @@
           pip.title = 'Player';
           pill.appendChild(pip);
         }
-        if (i === gCoord) {
+        if (showStartPip3 && i === sCoord && (!(state.player.active && (state.player.moves || 0) === 0 && i === pCoord))) {
+          const pip = document.createElement('span');
+          pip.className = 'cube3d-pip start';
+          pip.title = 'Start';
+          pill.appendChild(pip);
+        }
+        if (showGoalPip3 && i === gCoord) {
           const pip = document.createElement('span');
           pip.className = 'cube3d-pip goal';
           pip.title = 'Goal';
@@ -6636,11 +8344,12 @@
   function resizeCanvas() {
     if (!state.maze) return;
     const rect = el.canvasContainer.getBoundingClientRect();
+    const ssActive = Boolean(window.MinotaurScreensaver && window.MinotaurScreensaver.isActive());
     const focus = Boolean(state.ui && state.ui.focusMode);
-    let padTop = focus ? 52 : 60;
-    let padBottom = focus ? 64 : 64;
-    const padSide = focus ? 16 : 28;
-    if (!focus) {
+    let padTop = ssActive ? 14 : (focus ? 52 : 60);
+    let padBottom = ssActive ? 14 : (focus ? 64 : 64);
+    const padSide = ssActive ? 14 : (focus ? 16 : 28);
+    if (!focus && !ssActive) {
       const hasPlayStrip = el.hudPlayStrip && !el.hudPlayStrip.classList.contains('hidden');
       if (hasPlayStrip) padTop += 48;
       const has3dBar = el.cube3dToolbar && !el.cube3dToolbar.classList.contains('hidden');
@@ -6818,21 +8527,16 @@
     }
 
     // 4. Optional BFS solution path (completed maze)
-    if (done && state.showSolution && state.maze.optimalPath && state.maze.optimalPath.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
-      ctx.lineWidth = Math.max(2, cell * 0.22);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      state.maze.optimalPath.forEach((p, i) => {
-        const px = (p.x + 0.5) * cell;
-        const py = (p.y + 0.5) * cell;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      ctx.restore();
+    const showSolutionPreview = Boolean(done && state.showSolution && state.maze.optimalPath && state.maze.optimalPath.length > 1);
+    if (showSolutionPreview) {
+      drawSolutionPath2D(ctx, () => {
+        state.maze.optimalPath.forEach((p, i) => {
+          const px = (p.x + 0.5) * cell;
+          const py = (p.y + 0.5) * cell;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+      }, Math.max(2.0, Math.min(6.0, cell * 0.18)), theme.isLight);
     }
 
     // 5. Player breadcrumb trail
@@ -6853,44 +8557,46 @@
       ctx.restore();
     }
 
-    // 6. Start & Goal markers (playCell coords while player active, cell coords otherwise)
-    if (done || state.player.active) {
+    // 6. Start & Goal markers (STRICT: shown when spawned, OR when previewing solution path; no spoilers before spawn!)
+    if (state.player.active || showSolutionPreview) {
       const s = state.player.active ? state.player.start : state.maze.start;
       const g = state.player.active ? state.player.goal : state.maze.goal;
       const mCell = state.player.active ? playCell : cell;
-      const mPad = Math.max(2, mCell * 0.22);
+      const atStart = state.player.active && s && state.player.pos &&
+        state.player.pos.x === s.x && state.player.pos.y === s.y;
+      const showStart = Boolean(s) && (state.player.active
+        ? (((state.player.moves || 0) > 0 || showSolutionPreview) && !atStart)
+        : showSolutionPreview);
+      const showGoal = Boolean(g) && (state.player.active
+        ? !state.player.goalHidden
+        : showSolutionPreview);
 
-      // Start marker (emerald square)
-      ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
-      ctx.fillRect(s.x * mCell + mPad * 0.5, s.y * mCell + mPad * 0.5, mCell - mPad, mCell - mPad);
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = Math.max(1.2, mCell * 0.09);
-      ctx.strokeRect(s.x * mCell + mPad * 0.5, s.y * mCell + mPad * 0.5, mCell - mPad, mCell - mPad);
+      if (showStart) {
+        drawStartMarker2D(
+          ctx,
+          (s.x + 0.5) * mCell,
+          (s.y + 0.5) * mCell,
+          Math.max(4, mCell * 0.28),
+          theme.isLight,
+          state.player.active ? 0.82 : 0.96
+        );
+      }
 
-      // Goal marker (gold diamond; hollow silver ring when sealed by uncollected waystones)
-      const gx = (g.x + 0.5) * mCell;
-      const gy = (g.y + 0.5) * mCell;
-      const r = mCell * 0.34;
-      const goalLocked = Boolean(
-        state.player.active &&
-        Array.isArray(state.player.waystones) &&
-        state.player.waystones.some((ws) => !ws.collected)
-      );
-      ctx.beginPath();
-      ctx.moveTo(gx, gy - r);
-      ctx.lineTo(gx + r, gy);
-      ctx.lineTo(gx, gy + r);
-      ctx.lineTo(gx - r, gy);
-      ctx.closePath();
-      if (goalLocked) {
-        ctx.fillStyle = theme.isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.16)';
-        ctx.fill();
-        ctx.strokeStyle = theme.isLight ? '#475569' : '#cbd5e1';
-        ctx.lineWidth = Math.max(1.5, mCell * 0.1);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = '#fbbf24';
-        ctx.fill();
+      if (showGoal) {
+        const goalLocked = Boolean(
+          state.player.active &&
+          Array.isArray(state.player.waystones) &&
+          state.player.waystones.some((ws) => !ws.collected)
+        );
+        drawGoalMarker2D(
+          ctx,
+          (g.x + 0.5) * mCell,
+          (g.y + 0.5) * mCell,
+          Math.max(4.5, mCell * 0.34),
+          goalLocked,
+          theme.isLight,
+          1.0
+        );
       }
     }
 
@@ -7214,7 +8920,27 @@
       }
     }
 
-    // 8. Tiered pursuit enemies (distinct crisp squares: Scout, Brute, Stalker)
+    // 7d. Crumbling Thread sealed cells
+    if (state.player.active && Array.isArray(state.player.sealedCells) && state.player.sealedCells.length > 0) {
+      ctx.save();
+      ctx.fillStyle = theme.isLight ? 'rgba(71, 85, 105, 0.55)' : 'rgba(15, 23, 42, 0.72)';
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+      ctx.lineWidth = Math.max(1, playCell * 0.06);
+      for (const idx of state.player.sealedCells) {
+        const sx = (idx % playW) * playCell;
+        const sy = Math.floor(idx / playW) * playCell;
+        ctx.fillRect(sx + 1, sy + 1, playCell - 2, playCell - 2);
+        ctx.beginPath();
+        ctx.moveTo(sx + 3, sy + 3);
+        ctx.lineTo(sx + playCell - 3, sy + playCell - 3);
+        ctx.moveTo(sx + playCell - 3, sy + 3);
+        ctx.lineTo(sx + 3, sy + playCell - 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 8. Tiered pursuit enemies (Scout, Brute, Stalker, Guardian boss)
     if (state.player.active && state.player.enemies && state.player.enemies.length > 0) {
       for (const enemy of state.player.enemies) {
         if (!enemy.alive) continue;
@@ -7224,7 +8950,12 @@
         let padFactor = 0.18;
         let lineFactor = 0.08;
 
-        if (enemy.kind === 'brute') {
+        if (enemy.kind === 'guardian') {
+          fill = '#991b1b';
+          stroke = '#fbbf24';
+          padFactor = 0.05;
+          lineFactor = 0.13;
+        } else if (enemy.kind === 'brute') {
           fill = '#c026d3';
           stroke = '#f5d0fe';
           padFactor = 0.10;
@@ -7241,6 +8972,17 @@
         const ey = enemy.pos.y * playCell + ePad;
         const ew = Math.max(4, playCell - ePad * 2);
 
+        // Guardian charge telegraph glow
+        if (enemy.kind === 'guardian' && enemy.chargeReady) {
+          ctx.save();
+          ctx.shadowColor = '#f97316';
+          ctx.shadowBlur = 14;
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = Math.max(2, playCell * 0.12);
+          ctx.strokeRect(ex - 2, ey - 2, ew + 4, ew + 4);
+          ctx.restore();
+        }
+
         // Alert highlight frame when enemy has spotted the player and is pursuing.
         if (enemy.alert) {
           const ring = Math.max(1.5, playCell * 0.10);
@@ -7254,6 +8996,23 @@
         ctx.strokeStyle = stroke;
         ctx.lineWidth = Math.max(1.2, playCell * lineFactor);
         ctx.strokeRect(ex, ey, ew, ew);
+
+        // Horned crown emblem for Guardian boss
+        if (enemy.kind === 'guardian') {
+          ctx.save();
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.moveTo(ex + ew * 0.18, ey + ew * 0.18);
+          ctx.lineTo(ex + ew * 0.08, ey - ew * 0.14);
+          ctx.lineTo(ex + ew * 0.36, ey + ew * 0.06);
+          ctx.lineTo(ex + ew * 0.50, ey - ew * 0.18);
+          ctx.lineTo(ex + ew * 0.64, ey + ew * 0.06);
+          ctx.lineTo(ex + ew * 0.92, ey - ew * 0.14);
+          ctx.lineTo(ex + ew * 0.82, ey + ew * 0.18);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
 
         // Mini HP bar shown once an enemy has taken damage in RPG mode.
         if (state.player.rpgEnabled && enemy.hp < enemy.maxHp) {
@@ -7308,6 +9067,135 @@
 
       drawPlayerHealthAndLevel(px, py, pw, state.player);
     }
+
+    if (window.MinotaurFX && typeof window.MinotaurFX.render === 'function' && window.MinotaurFX.hasActive() && el.canvas) {
+      const dpr = window.devicePixelRatio || 1;
+      window.MinotaurFX.render(ctx, el.canvas.width / dpr, el.canvas.height / dpr, performance.now());
+    }
+    if (el.touchSpatialPad) {
+      el.touchSpatialPad.classList.add('hidden');
+    }
+  }
+
+  function drawSolutionPath2D(ctx, drawPathFn, lineWidth, isLight) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    drawPathFn();
+    ctx.strokeStyle = isLight ? 'rgba(4, 120, 87, 0.10)' : 'rgba(16, 185, 129, 0.12)';
+    ctx.lineWidth = lineWidth * 1.48;
+    ctx.stroke();
+    ctx.strokeStyle = isLight ? 'rgba(4, 120, 87, 0.88)' : 'rgba(52, 211, 153, 0.88)';
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawStartMarker2D(ctx, x, y, r, isLight, alpha) {
+    const a = alpha == null ? 1 : Math.max(0, Math.min(1, alpha));
+    if (a <= 0.02) return;
+    const stroke = isLight ? '#047857' : '#34d399';
+    const fill = isLight ? 'rgba(4, 120, 87, 0.15)' : 'rgba(52, 211, 153, 0.16)';
+    const core = isLight ? '#047857' : '#ecfdf5';
+    ctx.save();
+    ctx.globalAlpha *= a;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(1.4, Math.min(2.4, r * 0.24));
+    ctx.stroke();
+    if (r >= 8) {
+      const tickOut = r + r * 0.22;
+      const tickIn = r * 0.92;
+      ctx.save();
+      ctx.globalAlpha *= 0.55;
+      ctx.lineWidth = Math.max(1.0, Math.min(1.5, r * 0.12));
+      ctx.beginPath();
+      ctx.moveTo(x, y - tickIn); ctx.lineTo(x, y - tickOut);
+      ctx.moveTo(x + tickIn, y); ctx.lineTo(x + tickOut, y);
+      ctx.moveTo(x, y + tickIn); ctx.lineTo(x, y + tickOut);
+      ctx.moveTo(x - tickIn, y); ctx.lineTo(x - tickOut, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.8, r * 0.36), 0, Math.PI * 2);
+    ctx.fillStyle = core;
+    ctx.fill();
+    if (r >= 7) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawGoalMarker2D(ctx, x, y, r, locked, isLight, alpha) {
+    const a = alpha == null ? 1 : Math.max(0, Math.min(1, alpha));
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha *= a;
+    if (locked) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.18)' : 'rgba(203, 213, 225, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = isLight ? '#334155' : '#cbd5e1';
+      ctx.lineWidth = Math.max(1.3, Math.min(1.9, r * 0.18));
+      ctx.stroke();
+      const ir = r * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.save();
+      ctx.globalAlpha *= 0.75;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const glowR = r * 1.65;
+      const g = ctx.createRadialGradient(x, y, r * 0.12, x, y, glowR);
+      g.addColorStop(0, 'rgba(251, 191, 36, 0.26)');
+      g.addColorStop(0.6, 'rgba(251, 191, 36, 0.08)');
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.strokeStyle = isLight ? '#92400e' : '#fffbeb';
+      ctx.lineWidth = Math.max(1.2, Math.min(1.9, r * 0.18));
+      ctx.stroke();
+
+      const ir = r * 0.44;
+      ctx.beginPath();
+      ctx.moveTo(x, y - ir);
+      ctx.lineTo(x + ir, y);
+      ctx.lineTo(x, y + ir);
+      ctx.lineTo(x - ir, y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? '#fffbeb' : '#fef3c7';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   function drawPotionSquare(cx, cy, size) {
@@ -7477,20 +9365,15 @@
     }
 
     // 2. Optional BFS solution path (centroid polyline)
-    if (done && state.showSolution && pm.optimalCells && pm.optimalCells.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
-      ctx.lineWidth = Math.max(2, scale * 0.16);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      pm.optimalCells.forEach((cid, i) => {
-        const p = pm.cells[cid].center;
-        if (i === 0) ctx.moveTo(tx(p.x), ty(p.y));
-        else ctx.lineTo(tx(p.x), ty(p.y));
-      });
-      ctx.stroke();
-      ctx.restore();
+    const showSolutionPreview = Boolean(done && state.showSolution && pm.optimalCells && pm.optimalCells.length > 1);
+    if (showSolutionPreview) {
+      drawSolutionPath2D(ctx, () => {
+        pm.optimalCells.forEach((cid, i) => {
+          const p = pm.cells[cid].center;
+          if (i === 0) ctx.moveTo(tx(p.x), ty(p.y));
+          else ctx.lineTo(tx(p.x), ty(p.y));
+        });
+      }, Math.max(2.0, Math.min(5.5, scale * 0.14)), theme.isLight);
     }
 
     // 3. Player breadcrumb trail
@@ -7510,41 +9393,29 @@
       ctx.restore();
     }
 
-    // 4. Start & Goal markers
+    // 4. Start & Goal markers (STRICT: shown when spawned, OR when previewing solution path; no spoilers before spawn!)
     const unit = Math.max(7, Math.min(20, scale * 0.42));
-    if (done || state.player.active) {
+    if (state.player.active || showSolutionPreview) {
       const sc = pm.cells[pm.startCell].center;
       const gc = pm.cells[pm.goalCell].center;
-      const half = unit * 0.62;
-      ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
-      ctx.fillRect(tx(sc.x) - half, ty(sc.y) - half, half * 2, half * 2);
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = Math.max(1.4, unit * 0.11);
-      ctx.strokeRect(tx(sc.x) - half, ty(sc.y) - half, half * 2, half * 2);
+      const showStart = state.player.active
+        ? (((state.player.moves || 0) > 0 || showSolutionPreview) && state.player.posCell !== pm.startCell)
+        : showSolutionPreview;
+      const showGoal = state.player.active
+        ? !state.player.goalHidden
+        : showSolutionPreview;
 
-      const gx = tx(gc.x);
-      const gy = ty(gc.y);
-      const r = unit * 0.56;
-      const polyGoalLocked = Boolean(
-        state.player.active &&
-        Array.isArray(state.player.waystones) &&
-        state.player.waystones.some((ws) => !ws.collected)
-      );
-      ctx.beginPath();
-      ctx.moveTo(gx, gy - r);
-      ctx.lineTo(gx + r, gy);
-      ctx.lineTo(gx, gy + r);
-      ctx.lineTo(gx - r, gy);
-      ctx.closePath();
-      if (polyGoalLocked) {
-        ctx.fillStyle = theme.isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.16)';
-        ctx.fill();
-        ctx.strokeStyle = theme.isLight ? '#475569' : '#cbd5e1';
-        ctx.lineWidth = Math.max(1.6, unit * 0.12);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = '#fbbf24';
-        ctx.fill();
+      if (showStart) {
+        drawStartMarker2D(ctx, tx(sc.x), ty(sc.y), unit * 0.46, theme.isLight, state.player.active ? 0.82 : 0.96);
+      }
+
+      if (showGoal) {
+        const polyGoalLocked = Boolean(
+          state.player.active &&
+          Array.isArray(state.player.waystones) &&
+          state.player.waystones.some((ws) => !ws.collected)
+        );
+        drawGoalMarker2D(ctx, tx(gc.x), ty(gc.y), unit * 0.56, polyGoalLocked, theme.isLight, 1.0);
       }
     }
 
@@ -7860,6 +9731,16 @@
       ctx.strokeRect(px, py, size, size);
 
       drawPlayerHealthAndLevel(px, py, size, state.player);
+    }
+
+    if (window.MinotaurFX && typeof window.MinotaurFX.render === 'function' && window.MinotaurFX.hasActive() && el.canvas) {
+      const dpr = window.devicePixelRatio || 1;
+      window.MinotaurFX.render(ctx, el.canvas.width / dpr, el.canvas.height / dpr, performance.now());
+    }
+    if (el.touchSpatialPad) {
+      const showTouchPad = Boolean(state.player.active && (isCube3D() || isHyper4D()));
+      el.touchSpatialPad.classList.toggle('hidden', !showTouchPad);
+      el.touchSpatialPad.classList.toggle('is-4d', isHyper4D());
     }
   }
 

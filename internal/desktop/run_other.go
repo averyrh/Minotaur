@@ -20,12 +20,12 @@ func Run(opts Options) error {
 	logf := newDesktopLogger(opts.SmokeLogPath)
 	defer logf.Close()
 
-	srv, url, err := startServer(opts.PreferredAddr, opts.Handler)
+	srv, err := startServer(opts.PreferredAddr, opts.Handler)
 	if err != nil {
 		return err
 	}
 	defer shutdownServer(srv)
-	logf.Printf("server started url=%s", url)
+	logf.Printf("server started url=%s", srv.URL())
 
 	if opts.SmokeTest {
 		return nil
@@ -33,9 +33,9 @@ func Run(opts Options) error {
 
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", srv.URL())
 	} else {
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", srv.URL())
 	}
 	_ = cmd.Start()
 
